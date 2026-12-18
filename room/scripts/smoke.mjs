@@ -68,9 +68,21 @@ async function smoke(BASE) {
   assert.equal((await fetch(BASE + '/plain')).status, 200);
   assert.match((await fetch(BASE + '/room/cafe/v/0')).headers.get('content-security-policy'), /default-src 'none'/);
   console.log('  ✓ Fresh isolated room, protected version pages and invalid requests checked');
+  if (live) {
+    await act({ type: 'request', by: 'Lena', text: 'hi' });
+    const greeted = await until((x) => !x.building, 'greeting');
+    assert.equal(greeted.plannerReply?.kind, 'clarify', greeted.plannerReply?.text || 'No live greeting');
+    assert.equal(greeted.plannerReply.source, sdk ? 'grok build' : 'grok');
+    assert.equal(greeted.plan, null);
+    assert.equal(greeted.current, 0);
+    assert.equal(greeted.waitingOn, 'client');
+    console.log('  ✓ Live greeting requested details without proposing edits');
+  }
   console.log('1. client request');
   await act({ type: 'request', by: 'Lena', text: 'Open Sundays from 09:00 to 14:00 and add a Reserve a table button that takes visitors to our booking section.' });
-  let s = await until((x) => x.plan?.status === 'proposed', 'plan');
+  let s = await until((x) => !x.building, 'plan');
+  assert.equal(s.plan?.status, 'proposed', s.plannerReply?.text || 'Missing proposal');
+  assert.equal(s.plannerReply, null);
   ok(s.plan.tasks.length >= 2, `planner proposed ${s.plan.tasks.length} tasks (${s.plan.source})`);
   console.log('2. lead approves');
   await act({ type: 'approve_plan', by: 'Raj', reviewer: 'Lena', seenVersion: 0 });
@@ -102,7 +114,7 @@ async function smoke(BASE) {
   const html = await (await fetch(`${BASE}/room/cafe/v/2`)).text();
   ok(/Sunday<\/th><td>[^<]*16:00/.test(html.replace(/\s+/g, '')) || /Sunday[\s\S]{0,40}16:00/.test(html), 'v2 HTML shows Sunday closing at 16:00');
   ok(/href\s*=\s*["']#booking["']/.test(html), 'v2 HTML keeps the booking link');
-  const sources = s.activity.filter((ev) => ev.source).map((ev) => [ev.agent, ev.source]);
+  const sources = s.activity.filter((ev) => ev.source && (ev.agent !== 'Planner' || ev.text.startsWith('Proposed '))).map((ev) => [ev.agent, ev.source]);
   console.log('Agent sources', sources);
   for (const agent of ['Planner', 'Builder']) {
     assert.equal(sources.filter(([name]) => name === agent).length, 2);

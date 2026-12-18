@@ -62,7 +62,7 @@ function serveFile(res, file, base = WEB, cache = 'no-store') {
 /** The app page: the React build when it exists, otherwise the plain UI. */
 const serveApp = (res) => (hasDist() ? serveFile(res, 'index.html', DIST) : serveFile(res, 'index.html'));
 
-const server = createServer(async (req, res) => {
+export async function handleRequest(req, res) {
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('x-frame-options', 'SAMEORIGIN');
   const origin = req.headers.origin;
@@ -128,8 +128,9 @@ const server = createServer(async (req, res) => {
     if (status === 500) return send(res, 500, { error: 'Room unavailable. Check storage and retry.' }, cors);
     return send(res, status, { error: e.message, room: e.room ?? null }, cors);
   }
-});
+}
 
+const server = createServer(handleRequest);
 server.listen(PORT, HOST, () => {
   const port = server.address().port;
   process.send?.({ port });

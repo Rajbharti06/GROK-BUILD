@@ -22,6 +22,13 @@ export function fallbackReason(error) {
     ? error.message : 'Agent request failed';
 }
 
+// Check the policy before constructing any template proposal, edit or repair.
+export function allowOfflineOrThrow(error) {
+  const reason = fallbackReason(error);
+  if (!isMock() && process.env.ALLOW_OFFLINE_FALLBACK !== 'true') throw new AgentError(reason);
+  return reason;
+}
+
 async function callOpenAICompat(apiKey, baseUrl, model, messages, maxTokens) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs());

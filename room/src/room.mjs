@@ -8,7 +8,7 @@ import { redactDeep } from './redact.mjs';
 import { findInstructions } from './untrusted.mjs';
 import { baseChecks } from './checks.mjs';
 import { getSection, normalizeHours, rowText } from './html.mjs';
-import { isMock, modelName } from './llm.mjs';
+import { fallbackReason, isMock, modelName } from './llm.mjs';
 import { plan } from './agents/planner.mjs';
 import { build } from './agents/builder.mjs';
 import { review } from './agents/argus.mjs';
@@ -76,7 +76,7 @@ export class Room {
     this.state = {
       id: 'cafe', venue: 'Café Flora', clientName: process.env.CLIENT_NAME || 'Lena', leadName: process.env.LEAD_NAME || 'Raj',
       waitingOn: 'client', building: false, current: 0, model: configuredModel(),
-      brief: null,
+      brief: null, plannerReply: null,
       versions: [{ n: 0, parent: null, by: 'Seed', at: new Date().toISOString(), checks: {}, note: 'Original site' }],
       plan: null, checks: baseChecks(), nextCheck: 1, nextComment: 1,
       comments: [], approvals: [], activity: [],
@@ -269,6 +269,7 @@ export class Room {
     this.reopenPins(commentId);
     this.budget.startRun();
     s.model = configuredModel();
+    s.plannerReply = null;
     s.plan = null;
     s.lastFailure = null;
     s.waitingOn = 'agents';
@@ -279,6 +280,10 @@ export class Room {
       const html = this.html(s.current);
       const out = await plan({ message, html, ledger: s.checks, budget: this.budget });
       this.recordFallback(out);
+      if (out.clarification && !out.tasks.length && !out.outOfScope) {
+        s.plannerReply = { kind: 'clarify', text: out.clarification, source: out.source };
+        this.log('Planner', out.clarification, 'info', { source: out.source });
+      }
       if (out.outOfScope) this.log('Planner', `Needs a human: ${out.outOfScope}`, 'bad', { source: out.source });
       // Only a human can decide which parts of a mixed request to approve.
       // A dispatch must never mark an unsupported part of a pin as resolved.
@@ -288,7 +293,10 @@ export class Room {
       }
     } catch (e) {
       s.plan = null;
-      this.log('System', `Planner error: ${e.message}`, 'bad');
+      const guidance = commentId ? 'Send this pin again or review it manually.' : 'Send your request again.';
+      const text = `${fallbackReason(e)}. No changes were made. ${guidance}`;
+      s.plannerReply = { kind: 'error', text, source: 'system' };
+      this.log('System', 'Planner error: ' + text, 'bad');
     }
     // Dispatch already supplied the lead's approval. Keep the room busy through
     // the handoff so no browser can edit or approve a transient proposal.
@@ -299,7 +307,8 @@ export class Room {
       return this.runBuild();
     }
     this.reopenPins(null);
-    s.waitingOn = 'lead';
+    const needsClient = s.plannerReply && !commentId && !s.comments.some((pin) => pin.status === 'open');
+    s.waitingOn = needsClient ? 'client' : 'lead';
     s.building = false;
     this.save();
   }
@@ -397,7 +406,9 @@ export class Room {
     } catch (e) {
       if (s.plan) s.plan.status = 'failed';
       s.waitingOn = 'lead';
-      this.log('System', `Build error: ${e.message}`, 'bad');
+      const message = fallbackReason(e) + '. The last verified version is unchanged. Retry from the lead view.';
+      s.lastFailure = { at: new Date().toISOString(), checks: [{ id: 'Build', message }] };
+      this.log('System', message, 'bad');
     } finally {
       if (s.plan?.status === 'failed') s.plan.at = planTime(s.plan.at);
       s.building = false;

@@ -29,7 +29,7 @@ The [browser test](../frontend/tests/sharing.mjs) delays a third browser’s v1 
 
 ## Later integration and verification
 
-The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **31 tests**. The isolated smoke test also passed with the offline template.
+The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **36 tests**. The isolated smoke test also passed with the offline template.
 
 To reproduce from the repository root, follow the [build instructions](../README.md#run-it-locally) and run these commands with Google Chrome installed.
 
@@ -45,7 +45,7 @@ We also integrated the [Grok Build SDK](https://docs.grok.com/build/agents-windo
 
 ![Dispatch activity showing Grok Build planning and building v1, followed by the Argus checks](images/activity.png)
 
-On 18 December we ran the full café flow with **Auto** through the SDK. Both the HTTP smoke test and the three-browser demo recorded two Planner and two Builder results from Grok Build. Neither run used the offline fallback.
+On 18 December we ran the full café flow with **Auto** through the SDK. Both the HTTP smoke test and the three-browser demo recorded two Planner and two Builder results from Grok Build. Neither run used the offline fallback. We also tested a live greeting before the two revisions. The Planner requested details without proposing an edit. Live requests now stop on failure unless the operator explicitly enables template fallback.
 
 | Step | Observed result |
 | --- | --- |

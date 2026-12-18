@@ -156,6 +156,12 @@ function render(state) {
   btn.disabled = !allPass || !!approval || R.building || sel !== R.current || (R.plan && R.plan.status !== 'built');
 
   // panels
+  const reply = R.plannerReply;
+  $('#plannerReply').classList.toggle('hidden', !reply);
+  if (reply) {
+    const title = reply.kind === 'error' ? 'Planner unavailable' : reply.source === 'grok build' ? 'Grok Build · Planner' : 'Planner';
+    setHTML($('#plannerReply'), '<h3>' + title + '</h3><p>' + esc(reply.text) + '</p>');
+  }
   $('#clientPanel').classList.toggle('hidden', ROLE !== 'client');
   $('#leadPanel').classList.toggle('hidden', ROLE !== 'lead');
   $('#leadTools').classList.toggle('hidden', ROLE !== 'lead');
@@ -215,7 +221,7 @@ function renderLead() {
       plan += `<label class="muted" for="reviewer">Reviewer</label><input id="reviewer" value="${esc(R.clientName)}"><button class="primary" id="approvePlan" ${R.building ? 'disabled' : ''}>Approve &amp; build</button>`;
     }
     if (p.status === 'failed') {
-      plan += `<p style="color:var(--bad)">Blocked by Argus: ${esc((R.lastFailure?.checks || []).map((c) => `${c.id} ${c.message}`).join('; '))}</p><button class="gold" id="retry">Retry</button>`;
+      plan += `<p style="color:var(--bad)">Build stopped. ${esc((R.lastFailure?.checks || []).map((c) => `${c.id} ${c.message}`).join('; '))}</p><button class="gold" id="retry">Retry</button>`;
     }
   }
   setHTML($('#planCard'), plan);

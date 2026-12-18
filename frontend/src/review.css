@@ -56,7 +56,29 @@
   background: transparent;
 }
 .composer textarea::placeholder { color: #777b86; }
-.composer .btn { margin: 8px 0 0 auto; min-height: 32px; font-size: 12px; }
+.request-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.composer .btn { margin-left: auto; min-height: 32px; font-size: 12px; }
+.use-example { color: #a63b16; font-size: 12px; font-weight: 550; min-height: 32px; }
+.use-example:hover:not(:disabled) { text-decoration: underline; }
+.use-example:disabled { opacity: .58; }
+.planner-reply {
+  margin-top: 13px;
+  padding: 11px 13px;
+  background: #f5f2fe;
+  border-radius: 9px;
+  color: #493679;
+  white-space: pre-wrap;
+}
+.planner-reply strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 630;
+  font-size: 12px;
+  margin-bottom: 4px;
+  white-space: normal;
+}
+.planner-reply.error { background: #fff3ea; color: #923a13; }
 .brief p, .locate { white-space: pre-wrap; }
 .hint { color: var(--muted); font-size: 12.5px; }
 .hint strong { color: #404149; font-weight: 560; }
@@ -155,7 +177,7 @@
   .review-panel { display: flex; flex-direction: column; }
   .review-panel > * { flex: none; }
   .review-panel:has(.plan) .request-box,
-  .review-panel[data-built="true"] :is(.request-box, .brief) { order: 1; }
+  .review-panel[data-built="true"] :is(.request-box, .brief):not(:has(.planner-reply)) { order: 1; }
   .review-panel section, .request-box { padding: 15px 16px; }
   .review-panel li + li { margin-top: 10px; }
 }

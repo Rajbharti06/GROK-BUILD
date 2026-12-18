@@ -197,6 +197,54 @@ test('restart refreshes model configuration and restores a retryable build from 
   assert.equal(restored.row(2, 'Sunday'), '10:00–16:00');
 });
 
+function provider(t, responses) {
+  const previous = process.env;
+  t.after(() => { process.env = previous; });
+  process.env = { ...previous, MOCK: 'false', ALLOW_OFFLINE_FALLBACK: '', GROK_MODEL: 'test-model',
+    XAI_API_KEY: 'test-only', XAI_BASE_URL: 'https://test.invalid', BUDGET_RUN_USD: '2', BUDGET_DAY_USD: '10' };
+  return t.mock.method(globalThis, 'fetch', async () => {
+    const reply = responses.shift();
+    if (!reply) return new Response('private failure details', { status: 503 });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+  });
+}
+
+const sundayTask = { section: 'hours', expectation: { kind: 'text_in_section', row: 'Sunday', value: '09:00–14:00' } };
+
+test('a live greeting keeps the client in control and the next request clears the reply', async (t) => {
+  const text = 'Hi! Which hours would you like to change?';
+  provider(t, [{ tasks: [], clarification: text }, { tasks: [sundayTask] }]);
+  const room = fresh(t);
+  await act(room, { type: 'request', text: 'hi' });
+  assert.equal(room.state.model, 'test-model');
+  assert.equal(room.state.waitingOn, 'client');
+  assert.deepEqual(room.snapshot().plannerReply, { kind: 'clarify', text, source: 'grok' });
+  assert.equal(room.state.plan, null);
+  assert.equal(room.state.current, 0);
+  await act(room, { type: 'request', text: 'Open Sunday 09:00 to 14:00' });
+  assert.equal(room.state.plannerReply, null);
+  assert.equal(room.state.waitingOn, 'lead');
+  assert.equal(room.state.plan.source, 'grok');
+});
+
+test('live outages preserve the last page, surface a safe error and never build a template', async (t) => {
+  provider(t, [null, { tasks: [sundayTask] }, null]);
+  const room = fresh(t);
+  await act(room, { type: 'request', text: brief });
+  assert.equal(room.state.plannerReply.kind, 'error');
+  assert.match(room.state.plannerReply.text, /503/);
+  assert.equal(room.state.plan, null);
+  assert.equal(room.state.waitingOn, 'client');
+  await act(room, { type: 'request', text: 'Open Sundays from 09:00 to 14:00' });
+  await act(room, { type: 'approve_plan' });
+  assert.equal(room.state.current, 0);
+  assert.equal(room.state.plan.status, 'failed');
+  assert.equal(room.state.model, 'test-model');
+  assert.equal(room.state.waitingOn, 'lead');
+  assert.match(room.state.lastFailure.checks[0].message, /503/);
+  assert.doesNotMatch(JSON.stringify(room.snapshot()), /offline template|private failure details/);
+});
+
 test('simulated Grok planning and building with an offline repair reports the fallback on the final version', async (t) => {
   const room = fresh(t);
   await act(room, { type: 'request', text: brief });
@@ -210,7 +258,7 @@ test('simulated Grok planning and building with an offline repair reports the fa
   });
   const previous = process.env;
   t.after(() => { process.env = previous; });
-  process.env = { ...previous, MOCK: 'false', GROK_MODEL: 'test-model', XAI_API_KEY: 'test-only',
+  process.env = { ...previous, MOCK: 'false', ALLOW_OFFLINE_FALLBACK: 'true', GROK_MODEL: 'test-model', XAI_API_KEY: 'test-only',
     XAI_BASE_URL: 'https://test.invalid', BUDGET_RUN_USD: '2', BUDGET_DAY_USD: '10' };
   const restarted = new Room('cafe', join(room.dir, '..'));
   assert.equal(restarted.state.model, 'test-model');

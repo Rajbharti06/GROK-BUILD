@@ -10,11 +10,11 @@ import { defaultPlan, plan } from './agents/planner.mjs';
 import { Budget } from './budget.mjs';
 import { baseChecks } from './checks.mjs';
 import { getSection } from './html.mjs';
-import { agentSource, isMock, modelName } from './llm.mjs';
+import { AgentError, agentSource, isMock, modelName } from './llm.mjs';
 
 // node --test isolates this file in its own process. No real credentials, network or room data.
 Object.assign(process.env, {
-  MOCK: 'true', DISPATCH_BUILD_KEY: '', DISPATCH_BUILD_MODEL: '',
+  MOCK: 'true', DISPATCH_BUILD_KEY: '', DISPATCH_BUILD_MODEL: '', ALLOW_OFFLINE_FALLBACK: '',
   XAI_API_KEY: 'test-only-placeholder', XAI_BASE_URL: 'https://stub.invalid/v1/',
   GROK_MODEL: 'grok-4.7', GROK_TIMEOUT_MS: '1000',
 });
@@ -62,6 +62,11 @@ function fakeGrok(t, ...replies) {
   process.env.MOCK = 'false';
   t.after(() => { process.env.MOCK = 'true'; });
   return calls;
+}
+
+function optIntoFallback(t) {
+  process.env.ALLOW_OFFLINE_FALLBACK = 'true';
+  t.after(() => { process.env.ALLOW_OFFLINE_FALLBACK = ''; });
 }
 
 function testBudget(t, run, day) {
@@ -134,7 +139,64 @@ test('offline demo preserves the opening time on a pinned revision and declines 
   assert.ok(mixed.outOfScope);
 });
 
+test('a live greeting, question or incomplete request gets a clarification without a proposal', async (t) => {
+  const examples = [
+    ['hi', 'Hello! What would you like to change? Try adding a Reserve a table button.'],
+    ['What time do we open on Sunday?', 'The hours table currently says Sunday is closed.'],
+    ['Open Sundays', 'What time should we open and close on Sundays?'],
+  ];
+  const calls = fakeGrok(t, ...examples.map(([, clarification]) => ({ tasks: [], clarification })));
+  for (const [message, clarification] of examples) {
+    assert.deepEqual(await plan({ ...request, message }), { tasks: [], clarification, source: 'grok' });
+  }
+  assert.equal(calls.length, examples.length);
+  assert.match(calls[0].messages[0].content, /"clarification"/);
+  assert.match(calls[0].messages[1].content, /\nhi\n/);
+});
+
+test('empty plans and stray example tasks ask for detail under the system label', async (t) => {
+  fakeGrok(t,
+    { tasks: [], outOfScope: ' ' },
+    { tasks: [booking] },
+    { tasks: [hours] },
+    { tasks: [], clarification: 'private test-only-placeholder' },
+    { tasks: [], outOfScope: 'Menu prices need a human.' },
+    { tasks: [booking] },
+  );
+  for (const message of ['Please help', 'hi', 'What are the Sunday hours?', 'Tell me more']) {
+    const reply = await plan({ ...request, message });
+    assert.equal(reply.source, 'system');
+    assert.deepEqual(reply.tasks, []);
+    assert.match(reply.clarification, /Open Sundays/);
+    assert.doesNotMatch(reply.clarification, /test-only-placeholder/);
+    assert.equal(reply.error, undefined);
+  }
+  const unsupported = await plan({ ...request, message: 'Change the espresso price to 3.80' });
+  assert.deepEqual(unsupported, { tasks: [], source: 'grok', outOfScope: 'Menu prices need a human.' });
+  const concrete = await plan({ ...request, message: 'Can you add a Reserve a table button?' });
+  assert.equal(concrete.tasks[0].expectation.href, '#booking');
+});
+
+test('live failures stop every role by default and expose only a safe reason', async (t) => {
+  const calls = fakeGrok(t,
+    new Response('private test-only-placeholder', { status: 401 }),
+    { tasks: [{ ...hours, section: 'hero' }] },
+    { sections: {} },
+    () => { throw new Error('test-only-placeholder'); },
+  );
+  const tasks = defaultPlan(message, seed);
+  const checks = checksFor(tasks);
+  const safe = (reason) => (error) => error instanceof AgentError && error.message === reason;
+  await assert.rejects(plan(request), safe('Grok HTTP 401'));
+  await assert.rejects(plan(request), safe('Grok returned an invalid proposal'));
+  await assert.rejects(build({ html: seed, tasks, checks }), safe('Grok returned no requested sections'));
+  await assert.rejects(fix({ html: seed, ledger: checks, failed: [{ id: 'C1' }] }), safe('Grok connection failed'));
+  await assert.rejects(plan({ ...request, budget: testBudget(t, 0, 1) }), safe('Planner: run cap $0 reached'));
+  assert.equal(calls.length, 4);
+});
+
 test('unsafe, inconsistent or conflicting model tasks never become checks', async (t) => {
+  optIntoFallback(t);
   fakeGrok(t,
     { tasks: [{ ...hours, section: 'hero' }] },
     { tasks: [{ ...hours, expectation: { ...hours.expectation, value: '09:00–14:00<script>bad()</script>' } }] },
@@ -151,6 +213,7 @@ test('unsafe, inconsistent or conflicting model tasks never become checks', asyn
 });
 
 test('failed calls never send provider details, malformed JSON or network errors to the timeline', async (t) => {
+  optIntoFallback(t);
   fakeGrok(t,
     new Response('private provider text test-only-placeholder', { status: 401 }),
     '{"private provider text test-only-placeholder":}',
@@ -166,6 +229,7 @@ test('failed calls never send provider details, malformed JSON or network errors
 });
 
 test('unusable Builder and Fixer replies fall back to reviewed edits on the last good page', async (t) => {
+  optIntoFallback(t);
   fakeGrok(t, { sections: { hours: '</section><script>bad()</script>' } },
     { sections: { hours: sunday('09:00–14:00').replace(/<p>.*?<\/p>/, '') } },
     { sections: {} });
@@ -185,6 +249,7 @@ test('unusable Builder and Fixer replies fall back to reviewed edits on the last
 });
 
 test('a provider timeout falls back cleanly', async (t) => {
+  optIntoFallback(t);
   process.env.GROK_TIMEOUT_MS = '10';
   t.after(() => { process.env.GROK_TIMEOUT_MS = '1000'; });
   fakeGrok(t, ({ signal }) => new Promise((_, reject) => {
@@ -196,6 +261,7 @@ test('a provider timeout falls back cleanly', async (t) => {
 });
 
 test('run and daily spending guards prevent API calls, including a misconfigured cap', async (t) => {
+  optIntoFallback(t);
   const calls = fakeGrok(t);
   for (const [run, day] of [[0, 1], [1, 0], [NaN, 1]]) {
     const p = await plan({ ...request, budget: testBudget(t, run, day) });

@@ -28,7 +28,7 @@ Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view
 
 ## Try the two-minute demo
 
-1. **Client** · Under **Ask for a change**, enter `Open Sundays from 09:00 to 14:00 and add a Reserve a table button` and select **Send request**.
+1. **Client** · Under **Ask for a change**, choose **Use example** or enter `Open Sundays from 09:00 to 14:00 and add a Reserve a table button` and select **Send request**.
 2. **Lead** · Review the two tasks and choose **Approve & build**. Both tabs show v1.
 3. **Client** · Select **Add pin**, click the Sunday row, enter `Close at 16:00 instead.` and select **Post pin**.
 4. **Lead** · Choose **Send to agents**, then **Before / after**. Sunday now ends at 16:00. The check ledger replaces the old closing time and rechecks the booking link, page markup, menu and Monday–Saturday hours.
@@ -54,8 +54,9 @@ The recorded demo uses the [Grok Build SDK](https://docs.grok.com/build/agents-w
 | `DISPATCH_BUILD_MODEL` | Defaults to `auto`. Availability of named models depends on the account. |
 | `XAI_API_KEY` | An alternative using the separate model API. `GROK_MODEL` defaults to `grok-4.7` on this route. |
 | `MOCK` | Set to `true` to enforce offline mode. Otherwise an absent key also selects the offline template. |
+| `ALLOW_OFFLINE_FALLBACK` | Defaults to `false` with a configured key. Set to `true` only if you want templates to take over on a provider failure. |
 
-Restart the room server. The header shows the selected mode. **Activity** records the source of each step, including any fallback. Grok Build agents run in disposable directories with built-in tools disabled. The server applies the proposed data to the café page and Argus checks the result.
+Restart the room server. The header shows the selected mode. **Activity** records the source of each step. Try “hi” with a live key. The Planner asks what you want to change, both tabs show its reply and the original page stays intact. If a live request fails, Dispatch reports the error and keeps the last verified page. Grok Build agents run in disposable directories with built-in tools disabled. The server applies the proposed data to the café page and Argus checks the result.
 
 ## Scope and trust
 

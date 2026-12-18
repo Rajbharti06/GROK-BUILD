@@ -64,7 +64,9 @@ try {
   assert.equal(await button(lead, 'Approve & build').count(), 0)
 
   const request = 'Open Sundays from 09:00 to 14:00 and add a Reserve a table button'
-  await client.getByLabel('Ask for a change').fill(request)
+  await button(client, 'Use example').tap()
+  assert.equal(await client.getByLabel('Ask for a change').inputValue(), request)
+  assert.equal(await button(lead, 'Approve & build').count(), 0)
   await button(client, 'Send request').tap()
   await lead.getByText(request, { exact: true }).waitFor()
   const hours = lead.getByLabel('Sunday hours')

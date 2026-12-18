@@ -1,5 +1,5 @@
 // Builder: rewrite only the sections covered by the approved checks.
-import { AgentError, agentSource, askJSON, fallbackReason } from '../llm.mjs';
+import { AgentError, agentSource, allowOfflineOrThrow, askJSON } from '../llm.mjs';
 import { wrapUntrusted } from '../untrusted.mjs';
 import { EDITABLE, getSection, normTime, rowText, setSection, textOf } from '../html.mjs';
 import { redact } from '../redact.mjs';
@@ -78,6 +78,7 @@ export async function build({ html, tasks, checks, comments = [], budget }) {
     const candidate = applySections(html, out.sections, allowed, checks.some((c) => c.kind === 'element_exists'));
     return { html: candidate, source: agentSource(), touched: allowed.filter((id) => Object.hasOwn(out.sections, id)) };
   } catch (error) {
-    return { html: templateBuild(html, checks), source: 'offline template', error: fallbackReason(error), touched: allowed };
+    const reason = allowOfflineOrThrow(error);
+    return { html: templateBuild(html, checks), source: 'offline template', error: reason, touched: allowed };
   }
 }

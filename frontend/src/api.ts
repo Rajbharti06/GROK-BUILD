@@ -33,6 +33,7 @@ export interface Room {
   id: string; venue: string; clientName: string; leadName: string; model: string
   waitingOn: 'client' | 'lead' | 'agents' | 'nobody'; building: boolean; current: number
   brief: { text: string; by: string; at: string } | null
+  plannerReply?: { text: string; source: string; kind: 'clarify' | 'error' } | null
   versions: Version[]; plan: Plan | null; checks: Check[]; comments: Comment[]
   approvals: { version: number; by: string; at: string }[]; activity: Activity[]
   lastFailure?: { at: string; checks: { id: string; message: string }[] } | null

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CircleCheck, ClipboardList, ListChecks, LoaderCircle, MapPin, MessageSquare, RotateCw, Send } from 'lucide-react'
+import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, ListChecks, LoaderCircle, MapPin, MessageSquare, RotateCw, Send } from 'lucide-react'
 import { checkLabel, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
 import './review.css'
 
@@ -27,7 +27,24 @@ export function ReviewProgress({ room }: { room: Room }) {
   )
 }
 
-function RequestBox({ busy, onAction }: Controls) {
+const example = 'Open Sundays from 09:00 to 14:00 and add a Reserve a table button'
+
+function PlannerMessage({ reply }: { reply: NonNullable<Room['plannerReply']> }) {
+  const error = reply.kind === 'error'
+  const source = reply.source === 'grok build' ? 'Grok Build' : reply.source === 'grok' ? 'Grok'
+    : reply.source === 'offline template' ? 'Offline template' : 'Dispatch'
+  return (
+    <div className={`planner-reply ${reply.kind}`} role={error ? 'alert' : 'status'}>
+      <strong>
+        {error ? <CircleAlert size={15} /> : <MessageSquare size={15} />}
+        {error ? 'Planner error' : 'Planner'} · {source}
+      </strong>
+      <p>{reply.text}</p>
+    </div>
+  )
+}
+
+function RequestBox({ busy, onAction, reply }: Controls & { reply: Room['plannerReply'] }) {
   const [text, setText] = useState('')
   return (
     <form className="request-box" onSubmit={async (e) => {
@@ -44,8 +61,15 @@ function RequestBox({ busy, onAction }: Controls) {
               if (!e.repeat) e.currentTarget.form?.requestSubmit()
             }
           }} />
-        <button className="btn primary" disabled={!text.trim() || busy}>Send request <ArrowUp size={15} /></button>
+        <div className="request-actions">
+          {!text.trim() && <button className="use-example" type="button" disabled={busy} onClick={(event) => {
+            setText(example)
+            event.currentTarget.form?.querySelector('textarea')?.focus()
+          }}>Use example</button>}
+          <button className="btn primary" disabled={!text.trim() || busy}>Send request <ArrowUp size={15} /></button>
+        </div>
       </div>
+      {reply && <PlannerMessage reply={reply} />}
     </form>
   )
 }
@@ -209,6 +233,7 @@ export function ReviewPanel(props: Props) {
   const { room, who, onAction, busy } = props
   const blocked = busy || room.building
   const open = room.comments.some((pin) => pin.status !== 'resolved')
+  const reply = !room.building && !room.plan ? room.plannerReply : null
   // An entirely out-of-scope request returns a null plan and the reason in the feed.
   const planner = !room.plan && [...room.activity].reverse().find((e) => e.agent === 'Planner')
   const warning = room.plan?.outOfScope ? `Needs a human: ${room.plan.outOfScope}`
@@ -217,14 +242,15 @@ export function ReviewPanel(props: Props) {
       ? 'The planner couldn’t prepare a plan. Send the request again or check Activity.' : null
   return (
     <aside className="review-panel" aria-label="Review" data-built={room.current > 0}>
-      {!room.building && warning && <p className="warning" role="status">{warning}</p>}
+      {!room.building && !reply && warning && <p className="warning" role="status">{warning}</p>}
       {open && <Pins {...props} busy={blocked} />}
-      {who === 'client' && <RequestBox busy={blocked} onAction={onAction} />}
+      {who === 'client' && <RequestBox busy={blocked} onAction={onAction} reply={reply} />}
       {(who === 'lead' || room.brief) && <section className="brief">
         <h2><MessageSquare size={16} /> Client brief {room.brief && <small>{room.brief.by}</small>}</h2>
         {room.brief ? <p>{room.brief.text}</p> : <p className="hint">Waiting for the client to request a change.</p>}
+        {who === 'lead' && reply && <PlannerMessage reply={reply} />}
       </section>}
-      <PlanReview {...props} busy={blocked} />
+      {!reply && <PlanReview {...props} busy={blocked} />}
       <Checks {...props} />
       {!open && <Pins {...props} busy={blocked} />}
     </aside>
