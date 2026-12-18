@@ -1,5 +1,5 @@
 // Planner: turn client needs into a proposal with expectations the reviewer can test.
-import { AgentError, askJSON, fallbackReason } from '../llm.mjs';
+import { AgentError, agentSource, askJSON, fallbackReason } from '../llm.mjs';
 import { findInstructions, wrapUntrusted } from '../untrusted.mjs';
 import { getSection, normalizeHours, rowText, textOf } from '../html.mjs';
 import { redact } from '../redact.mjs';
@@ -125,7 +125,7 @@ export async function plan({ message, html, ledger = [], budget }) {
     if (!tasks || tasks.length > 3 || tasks.some((task) => !task) || (!tasks.length && !outOfScope)) {
       throw new AgentError('Grok returned an invalid proposal');
     }
-    return { tasks: numberTasks(tasks), source: 'grok', outOfScope };
+    return { tasks: numberTasks(tasks), source: agentSource(), outOfScope };
   } catch (error) {
     return { ...offlineProposal(message, html, ledger), source: 'offline template', error: fallbackReason(error) };
   }

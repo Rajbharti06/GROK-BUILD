@@ -12,7 +12,7 @@
   <div class="brand">Dispatch<span>.</span></div>
   <div class="project">Café Flora</div>
   <div id="role" class="pill"></div>
-  <div id="waiting" class="waiting"></div>
+  <div id="waiting" class="waiting" role="status"></div>
   <div class="spacer"></div>
   <div id="model" class="pill dim"></div>
   <a id="switch" class="link"></a>
@@ -36,14 +36,14 @@
   <aside class="side">
     <div id="clientPanel" class="hidden">
       <div class="card">
-        <h3>Ask for a change</h3>
+        <h3><label for="requestText">Ask for a change</label></h3>
         <textarea id="requestText" rows="3">Open Sundays from 09:00 to 14:00 and add a Reserve a table button that takes visitors to our booking section.</textarea>
         <button id="sendRequest" class="primary">Send to the team</button>
       </div>
       <div class="card">
-        <h3>Comment on <span id="commentVersion">this version</span></h3>
+        <h3><label for="commentText">Comment on <span id="commentVersion">this version</span></label></h3>
         <div class="row">
-          <select id="commentTarget"></select>
+          <select id="commentTarget" aria-label="Comment location"></select>
         </div>
         <textarea id="commentText" rows="2" placeholder="e.g. Close at 16:00 instead."></textarea>
         <button id="sendComment">Leave comment</button>
@@ -71,7 +71,7 @@
     </div>
   </aside>
 </main>
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast hidden" role="status"></div>
 <script src="/app.js"></script>
 </body>
 </html>

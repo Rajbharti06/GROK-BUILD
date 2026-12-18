@@ -10,10 +10,12 @@ import { defaultPlan, plan } from './agents/planner.mjs';
 import { Budget } from './budget.mjs';
 import { baseChecks } from './checks.mjs';
 import { getSection } from './html.mjs';
+import { agentSource, isMock, modelName } from './llm.mjs';
 
 // node --test isolates this file in its own process. No real credentials, network or room data.
 Object.assign(process.env, {
-  MOCK: 'true', XAI_API_KEY: 'test-only-placeholder', XAI_BASE_URL: 'https://stub.invalid/v1/',
+  MOCK: 'true', DISPATCH_BUILD_KEY: '', DISPATCH_BUILD_MODEL: '',
+  XAI_API_KEY: 'test-only-placeholder', XAI_BASE_URL: 'https://stub.invalid/v1/',
   GROK_MODEL: 'grok-4.7', GROK_TIMEOUT_MS: '1000',
 });
 const seed = readFileSync(new URL('../seed/site.html', import.meta.url), 'utf8');
@@ -23,6 +25,25 @@ const hours = { section: 'hours', expectation: { kind: 'text_in_section', row: '
 const booking = { section: 'hero', expectation: { kind: 'link_target_exists', label: 'Reserve a table', href: '#booking' } };
 const hero = getSection(seed, 'hero') + '<a href="#booking">Reserve a table</a>';
 const sunday = (value) => getSection(seed, 'hours').replace('Closed', value);
+
+test('only the explicit Build key selects the SDK, and mock mode always wins', (t) => {
+  const { MOCK, DISPATCH_BUILD_KEY, DISPATCH_BUILD_MODEL, XAI_API_KEY } = process.env;
+  t.after(() => Object.assign(process.env, { MOCK, DISPATCH_BUILD_KEY, DISPATCH_BUILD_MODEL, XAI_API_KEY }));
+  process.env.MOCK = 'false';
+  assert.equal(agentSource(), 'grok');
+  process.env.DISPATCH_BUILD_KEY = 'test-only-placeholder';
+  assert.equal(agentSource(), 'grok build');
+  assert.equal(modelName(), 'Grok Build · auto');
+  process.env.DISPATCH_BUILD_MODEL = 'selected-model';
+  process.env.XAI_API_KEY = '';
+  assert.equal(isMock(), false);
+  assert.equal(modelName(), 'Grok Build · selected-model');
+  process.env.MOCK = 'true';
+  assert.equal(agentSource(), 'offline template');
+  process.env.MOCK = 'false';
+  process.env.DISPATCH_BUILD_KEY = ' ';
+  assert.equal(isMock(), true);
+});
 
 function checksFor(tasks) {
   return tasks.map(({ section, expectation: { kind, ...expect } }, i) => ({ id: 'C' + (i + 1), kind, section, expect }));

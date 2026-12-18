@@ -9,6 +9,7 @@ import { getSection } from './html.mjs';
 import { Room } from './room.mjs';
 
 process.env.MOCK = 'true';
+process.env.DISPATCH_BUILD_KEY = '';
 const brief = 'Open Sundays from 09:00 to 14:00 and add a Reserve a table button';
 const conflict = { status: 409 };
 

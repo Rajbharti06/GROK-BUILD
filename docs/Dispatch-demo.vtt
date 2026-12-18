@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:09.000
+In Stack Overflow’s 2025 survey, 66% of developers were frustrated by AI solutions that were almost right.
+
+00:00:09.000 --> 00:00:17.000
+How can clients check the work without reading code? Dispatch puts the client, lead and agents in one room.
+
+00:00:17.000 --> 00:00:25.000
+The client wants to open on Sundays from nine to two and add a Reserve a table button.
+
+00:00:25.000 --> 00:00:34.000
+Grok Build’s Planner proposes two tasks. The lead can edit the hours before approving the plan.
+
+00:00:34.000 --> 00:00:43.000
+The Builder edits the website through Grok Build. Argus checks the result independently, in code.
+
+00:00:43.000 --> 00:00:51.000
+The Fixer gets one repair attempt if needed. Here, version one passes all four checks.
+
+00:00:51.000 --> 00:00:59.000
+Here are the new Sunday hours, from nine to two. Now the client wants to stay open later.
+
+00:00:59.000 --> 00:01:07.000
+The client pins a correction directly on the Sunday row. Close at four instead.
+
+00:01:07.000 --> 00:01:15.000
+The lead sends the pin to the agents. Dispatch replaces the closing time check and reruns the rest.
+
+00:01:15.000 --> 00:01:23.000
+Compare the two versions. Sunday still starts at nine, but closing time moves from two to four.
+
+00:01:23.000 --> 00:01:31.000
+Sunday’s new closing time passes. The booking link still works, and the menu hasn’t changed.
+
+00:01:31.000 --> 00:01:41.000
+Grok Build also wrote this safeguard. An outdated tab tries to approve version one. Dispatch blocks it.
+
+00:01:41.000 --> 00:01:50.000
+A client can approve a version only when every check passes. Version two is ready for that decision.
+
+00:01:50.000 --> 00:01:56.000
+The client signs off. Approval never publishes the website.

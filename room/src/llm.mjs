@@ -3,8 +3,16 @@ import { BudgetExceeded } from './budget.mjs';
 import { redact } from './redact.mjs';
 import { INJECTION_RULE } from './untrusted.mjs';
 
-export const isMock = () => process.env.MOCK === 'true' || !process.env.XAI_API_KEY?.trim();
-export const modelName = () => process.env.GROK_MODEL?.trim() || 'grok-4.7';
+const useBuild = () => process.env.MOCK !== 'true' && Boolean(process.env.DISPATCH_BUILD_KEY?.trim());
+const buildModel = () => process.env.DISPATCH_BUILD_MODEL?.trim() || 'auto';
+export const isMock = () => process.env.MOCK === 'true' || (!useBuild() && !process.env.XAI_API_KEY?.trim());
+export const modelName = () => useBuild() ? 'Grok Build · ' + buildModel() : process.env.GROK_MODEL?.trim() || 'grok-4.7';
+export const agentSource = () => isMock() ? 'offline template' : useBuild() ? 'grok build' : 'grok';
+
+function timeoutMs() {
+  const timeout = Number(process.env.GROK_TIMEOUT_MS);
+  return timeout > 0 && timeout <= 120000 ? Math.round(timeout) : 45000;
+}
 
 // Only locally authored diagnostics can enter the timeline. Fetch, JSON and filesystem
 // errors can contain URLs, credentials, snippets of a reply or other private data.
@@ -16,8 +24,7 @@ export function fallbackReason(error) {
 
 async function callOpenAICompat(apiKey, baseUrl, model, messages, maxTokens) {
   const ctrl = new AbortController();
-  const timeout = Number(process.env.GROK_TIMEOUT_MS);
-  const timer = setTimeout(() => ctrl.abort(), timeout > 0 && timeout <= 120000 ? timeout : 45000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs());
   try {
     const resp = await fetch(baseUrl.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST',
@@ -69,10 +76,33 @@ function cost(usage) {
   return (input * 3 + (output + reasoning) * 15) / 1e6 || ESTIMATE_USD;
 }
 
+async function askBuild(system, user, budget, what) {
+  // One bounded SDK run per stage. Never retry with a second paid provider.
+  const estimate = 0.10;
+  budget?.reserve(estimate, what);
+  const { runBuildSdk } = await import('./build-sdk.mjs');
+  const task = [
+    'Complete this self-contained website coding task using only the supplied data.',
+    'No files, tools or shell. Return one JSON object only, without commentary or Markdown.',
+    system, INJECTION_RULE, redact(user),
+  ].join('\n\n');
+  const { text, usage, error } = await runBuildSdk({
+    apiKey: process.env.DISPATCH_BUILD_KEY.trim(), model: buildModel(), task, timeoutMs: timeoutMs(),
+  });
+  // Usage reports tokens, not the eventual billed amount. Count unsuccessful attempts too.
+  const estimatedCost = usage ? cost({ prompt_tokens: usage.inputTokens, completion_tokens: usage.outputTokens }) : estimate;
+  budget?.record(Math.max(estimate, estimatedCost), what, 'grok build');
+  if (error === 'timeout') throw new AgentError('Grok Build request timed out');
+  if (error === 'missing') throw new AgentError('Optional Grok Build SDK unavailable');
+  if (error) throw new AgentError('Grok Build task failed');
+  return parseJSON(text);
+}
+
 /** Record usage before parsing. A malformed answer can still be billable. */
 export async function askJSON(system, user, opts = {}) {
   if (isMock()) throw new AgentError('offline mode');
   const what = opts.what || 'grok call';
+  if (useBuild()) return askBuild(system, user, opts.budget, what);
   opts.budget?.reserve(ESTIMATE_USD, what);
   const { text, usage } = await callOpenAICompat(
     process.env.XAI_API_KEY.trim(),

@@ -1,141 +1,79 @@
 # Dispatch
 
-**One room where a client, a project lead and AI agents agree on a change, build it and sign it off, and every client comment becomes a check that has to keep passing in every later version.**
+[![Dispatch checks](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml/badge.svg)](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml) · [How we used Grok Build](docs/grok-build.md)
 
-Built at the Grok Build Hackathon Vienna (18 Dec 2026) for Imploa's "Beyond the Terminal" challenge.
+**Dispatch turns approved client feedback into checks that run on every revision.**
 
-**Agents:** Claude assigns work, Grok implements it, GPT takes `for-gpt` issues. The queue is GitHub issues. Read [docs/AGENT-BOARD.md](docs/AGENT-BOARD.md) before editing.
+Café Flora’s owner pins a later closing time on the Sunday row. The lead sends it to the agents. Both can see what changed, verify that the booking button still works and sign off in the browser.
 
-## How it works
+Built for Imploa’s **Beyond the Terminal** challenge at Grok Build Hackathon Vienna, 18 December 2026.
 
-- **Client** (`/room/cafe?as=client`) sees the café website, asks for a change, comments on a version and approves it.
-- **Lead** (`/room/cafe?as=lead`) sees the same page, the brief, the plan, client comments and the agents at work.
-- Both browsers update live (Server-Sent Events) and show whose turn it is.
+**[Download the 1:56 demo](https://raw.githubusercontent.com/Rajbharti06/GROK-BUILD/main/docs/Dispatch-demo.mp4)** · [Captions](docs/Dispatch-demo.vtt) · [Live agent evidence](docs/grok-build.md#live-grok-build-agents)
 
-Four agents hand work to each other in the activity feed:
+The video uses browser captures from a live Grok Build run, edited for time with synthetic narration. At 1:31, a third browser tries to approve the outdated page. The opening statistic comes from the [2025 Stack Overflow Developer Survey](https://survey.stackoverflow.co/2025/ai).
 
-| Agent | Job |
+![The Café Flora workspace after the client approves v2](docs/images/approved.png)
+
+## Run it locally
+
+From a clean checkout, run these commands at the repository root with Node.js 24 and pnpm 11. No API key is required.
+
+```sh
+pnpm -C frontend install --frozen-lockfile
+pnpm -C frontend build
+pnpm -C room start
+```
+
+Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view](http://127.0.0.1:8787/room/cafe?as=lead) side by side. Both tabs update live.
+
+## Try the two-minute demo
+
+1. **Client** · Under **Ask for a change**, enter `Open Sundays from 09:00 to 14:00 and add a Reserve a table button` and select **Send request**.
+2. **Lead** · Review the two tasks and choose **Approve & build**. Both tabs show v1.
+3. **Client** · Select **Add pin**, click the Sunday row, enter `Close at 16:00 instead.` and select **Post pin**.
+4. **Lead** · Choose **Send to agents**, then **Before / after**. Sunday now ends at 16:00. The check ledger replaces the old closing time and rechecks the booking link, page markup, menu and Monday–Saturday hours.
+5. **Client** · Try **Reserve a table** to jump to the booking section. Choose **Approve v2**. The project board records the decision under **Done**. Approval never publishes the site.
+
+![The lead compares Café Flora’s Sunday hours in v1 and v2](docs/images/compare.png)
+
+**Try a blocked change.** In the offline demo, request `Open Monday from 07:00 to 15:00` and approve the plan. The protected weekday check fails. The previous page and its passing checks stay intact.
+
+## How the agents work
+
+The **Planner** proposes testable tasks. The **Builder** edits the banner or hours table. **Argus** runs the [checks](room/src/checks.mjs) in JavaScript. If any fail, the **Fixer** gets one repair attempt and Argus reruns every active check.
+
+Open **Activity** to see which steps used Grok or the offline template. Server-Sent Events keep the React and TypeScript views in sync. [Grok Build contributed the server guard](docs/grok-build.md) that rejects a delayed approval after a newer version arrives.
+
+## Run the live agents
+
+The recorded demo uses the [Grok Build SDK](https://docs.grok.com/build/agents-window/sdk/typescript) with Auto. Install the optional server package with `pnpm -C room install --frozen-lockfile --ignore-scripts`. Create a local `.env` at the repository root or use server environment variables. Keep credentials out of the frontend.
+
+| Server setting | Use |
 | --- | --- |
-| **Planner** (Grok) | Turns a request or comment into tasks, each with a check code can test |
-| **Builder** (Grok) | Rewrites only the `#hero` and `#hours` sections |
-| **Argus** (code) | Runs every check in the ledger. It never sees the Builder's reasoning and a model can't overrule it |
-| **Fixer** (Grok) | One targeted repair of only the failed checks |
+| `DISPATCH_BUILD_KEY` | Grok Build user key with CLI and SDK sign-in permission. Takes priority when both keys are present. |
+| `DISPATCH_BUILD_MODEL` | Defaults to `auto`. Availability of named models depends on the account. |
+| `XAI_API_KEY` | An alternative using the separate model API. `GROK_MODEL` defaults to `grok-4.7` on this route. |
+| `MOCK` | Set to `true` to enforce offline mode. Otherwise an absent key also selects the offline template. |
 
-**The check ledger.** Approved tasks and client comments become checks that live on the project, not on one version. A new closing time *supersedes* the old check (`Sunday closing time · 14:00 → 16:00 ✓`), and every other check reruns (`Booking link still works ✓`, `Menu and weekday hours unchanged ✓`, `No hidden code or outside links ✓`). Approval is blocked while any check fails, and it records a decision: it never publishes.
+Restart the room server. The header shows the selected mode. **Activity** records the source of each step, including any fallback. Grok Build agents run in disposable directories with built-in tools disabled. The server applies the proposed data to the café page and Argus checks the result.
 
-## Run it
+## Scope and trust
 
-Needs Node 20.12+ (no `npm install`, no dependencies).
+- **Offline** supports Sunday hours and a reservation link. Unsupported changes go to a human. The sandboxed preview takes no bookings.
+- **Usage** · Live calls send relevant requests and page content to the configured provider and can consume credits. The per-run and daily spending checks are local estimates. They do not enforce a provider billing cap.
+- **Local use** · Roles have no authentication. Keep the server on loopback with sample data. The room persists in `data/cafe/`. **Reset demo** replaces the shared project. Set `ROOM_DATA_DIR` to a separate directory for an independent demo.
 
-```powershell
-node room/src/server.mjs
+## Verify the demo
+
+After building the frontend, run the following from the repository root. The tests use temporary rooms and simulated model responses. The browser test needs Google Chrome installed.
+
+```sh
+pnpm -C room test
+pnpm -C room smoke
+pnpm -C room repair
+pnpm -C frontend test:sharing
 ```
 
-Open http://localhost:8787/room/cafe?as=client and http://localhost:8787/room/cafe?as=lead side by side.
+With a server key configured, `node room/scripts/smoke.mjs --live` and `node room/scripts/repair.mjs --live` exercise the real provider and fail if a step falls back. These opt-in runs can consume credits. Each uses separate temporary storage and an independent usage ledger.
 
-Set `XAI_API_KEY` in `.env` for Grok (`GROK_MODEL`, default `grok-4.7`). Without a key, or with `MOCK=true`, the agents use an offline template and the feed says `offline template`.
-
-```powershell
-node --test room/src/checks.test.mjs   # check ledger rules
-node room/scripts/smoke.mjs            # full demo flow against a running server
-```
-
-## Safety
-
-- Agent-written HTML is previewed in a sandboxed frame with scripts off, and Argus fails any script, event handler, `javascript:` URL or outside link.
-- Client comments reach the models wrapped as untrusted data, and instruction-like text is flagged in the feed.
-- API keys stay on the server and are redacted from the timeline and the live stream. Spend is capped per run and per day.
-
-## Built from our own work
-
-- **Onceshot:** Premium Black UI tokens, prompt-injection rule, key redaction and the spending cap.
-- **The-Orchestrator** (MIT): the OpenAI-compatible model call, the planner's JSON parsing and fallback, and the fixer's "fix only what's broken" rule.
-- **ARGUS:** the reviewer's name and the rule that the reviewer never grades its own work.
-
----
-
-## Earlier experiment: supplier-calling agent (`backend/`)
-
-The Python app below came first. It stays in the repo as an optional Mazed Percept-1 extra.
-
-**An AI agent that phones suppliers for you.** Type what you need ("2,000 printed shipping boxes in Vienna by Friday"). Dispatch:
-
-1. **Grok** turns the request into a spec and plans the work through tool calls.
-2. **Apify** (Google Maps scraper) finds real local suppliers.
-3. **Olostep** reads each supplier's website for products, minimum order and delivery area.
-4. **Mazed Percept-1** calls 3 suppliers **at the same time** with voice and video. It says it's an AI, asks for price, stock and delivery, pushes back once on price, and can see product samples held up to the camera.
-5. Quotes come back to the dashboard live. **Grok** picks the winner and gives a one-line reason.
-
-Built at the Grok Build Hackathon Vienna, 18 Dec 2026.
-
-## Architecture
-
-```text
-Dashboard (web/index.html) --POST /jobs--> FastAPI (backend/main.py)
-        ^                                     |
-        |  SSE /events                        v
-        +------------------------- Grok tool loop (backend/agent.py)
-                                     |  set_spec, find_suppliers (Apify),
-                                     |  enrich_supplier (Olostep), start_calls, pick_winner
-                                     v
-                        LiveKit room per supplier  <-- supplier opens /call/<job>/<supplier>
-                                     |
-                        Percept-1 caller worker (backend/caller_agent.py)
-                                     |  submit_quote tool --> POST /webhook/quote
-                                     v
-                               Dashboard updates live
-```
-
-## Run it
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\pip install -r requirements.txt
-copy .env.example .env   # then fill in keys
-```
-
-Terminal 1, backend and dashboard (http://localhost:8000):
-
-```powershell
-cd backend; ..\.venv\Scripts\uvicorn main:app --port 8000
-```
-
-Terminal 2, the Percept-1 caller worker (only needed for live calls):
-
-```powershell
-cd backend; ..\.venv\Scripts\python caller_agent.py dev
-```
-
-If Windows blocks native DLLs ("An Application Control policy has blocked this file"), run the caller in Docker, or on a Mac or Linux laptop:
-
-```powershell
-docker build -f Dockerfile.caller -t dispatch-caller .
-docker run --rm --env-file .env -e BACKEND_URL=http://host.docker.internal:8000 dispatch-caller
-```
-
-Phones need HTTPS for the microphone and camera, so expose the backend with a tunnel and set `PUBLIC_BASE_URL` to the tunnel URL:
-
-```powershell
-cloudflared tunnel --url http://localhost:8000
-```
-
-### Modes
-
-| Setting | Effect |
-| --- | --- |
-| No LiveKit keys, or `SIMULATE_CALLS=1` | Calls are simulated with scripted suppliers, so the full flow runs without voice |
-| `MOCK_SUPPLIERS=1` or no `APIFY_TOKEN` | Uses `backend/demo/suppliers.json` instead of Apify |
-| No `XAI_API_KEY` | A fallback plan runs without Grok (for testing only) |
-
-## Demo script (3 minutes)
-
-1. Type the request and press Go. Grok's tool calls stream into the agent log.
-2. Supplier cards appear from Google Maps and are enriched from their websites.
-3. Three cards start ringing. Teammates or judges open the "Answer as this supplier" links on their phones and get a real voice and video call from the AI.
-4. Quotes land in the comparison table, and Grok picks the winner with a reason.
-
-## Safety
-
-- Every call opens with "I'm an AI assistant".
-- The demo only calls teammates and judges, never real businesses.
-- Keys live in `.env`, which is git-ignored.
+[Frontend development](frontend/README.md) · [Generated café imagery and prompts](frontend/ARTWORK.md) · [Credits for The-Orchestrator, Onceshot and ARGUS](room/NOTICE) · [Earlier supplier prototype](backend/README.md)

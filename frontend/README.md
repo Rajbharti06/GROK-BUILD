@@ -1,39 +1,45 @@
-# Dispatch · Beyond the Terminal
+# Dispatch frontend
 
-Clients, teams, and AI agents build and review projects together.
+React, TypeScript and Vite provide two views of the same Café Flora project. The [room server](../room/src/server.mjs) owns versions, approvals, pins and check results. Each tab receives the latest room over Server-Sent Events.
 
-## Open the project
+For the judge demo, use the [root quickstart](../README.md#run-it-locally). It builds the frontend once and serves the whole application on port 8787.
 
-Run `pnpm install --frozen-lockfile` and `pnpm dev` from the directory containing this file. Use Node.js 24 and pnpm. Open the address printed by Vite. You can also open the generated **Dispatch.html** in Chrome or Edge for an offline demo.
+## Develop with Vite
 
-## Try it
+Use Node.js 24 and pnpm 11. Run all commands from the repository root.
 
-1. **Project board** opens first. Create a card, assign it to a teammate or agent, add a comment, then drag it to the next stage. The menu on a card lets you edit, move, duplicate or delete it.
-2. Select the chat icon beside **Nova** for design, **Atlas** for backend engineering or **Echo** for testing. Use **Run agent** on an assigned card to get a response you can save to that card. Try asking Atlas to plan a backend task.
-3. In **Team chat**, mention one or more agents with `@Nova`, `@Atlas`, `@Echo` or `@Dispatch`. You can attach files up to 1 MB. **Share** adds demo members and sets the active identity for this tab.
-4. **Preview** shows a sample client website. Pin feedback and select **Request change** or ask Nova to make the headline 10% bigger. Inspect the proposal and save a new version. **Edit** also lets you create a revision manually.
-5. Check the mobile layout and try the form. It validates and stores sample table requests inside Dispatch. No reservation leaves the app. Older versions keep their own comment pins.
-6. Approve the latest revision to move the review card to **Done**. You can reopen it or save another version to start review again. Approval never publishes a site.
+Start the room in one terminal.
 
-## Agent modes
+```sh
+pnpm -C room start
+```
 
-The offline file and default server use **Local guide** replies. These rules handle common requests about tasks, feedback and preview edits. The board starts with sample tasks, progress and activity.
+Install dependencies and start Vite in another terminal.
 
-For live answers, install and sign in to the Codex CLI, set `DISPATCH_CODEX=1` in an untracked `.env.local` file and restart the server. Use the loopback address on that computer. Live requests use the signed-in account and can count toward its usage limits. Choose **Workspace settings → Local-only agents** to switch back.
+```sh
+pnpm -C frontend install --frozen-lockfile
+pnpm -C frontend dev
+```
 
-Codex receives the prompt, recent conversation text, preview fields, task summaries and open feedback. A task run includes the selected card’s description and recent comments. Attached file contents and saved booking details are excluded. The CLI runs in a temporary directory with shell and app tools disabled. The agents offer replies, task cards and preview edits. A person chooses what to save. The agents cannot edit the repository or deploy the project.
+Open [client](http://127.0.0.1:5173/?as=client) and [lead](http://127.0.0.1:5173/?as=lead) at the Vite origin. Use the port printed by Vite if it changes. Vite proxies `/room` to `http://127.0.0.1:8787`, so use the root URL with the role query for hot reload.
 
-## Sharing and storage
+Keep model credentials on the room server. Setting `MOCK=true` in the root `.env` forces the offline template after a server restart. Development and built views share the same room when using the same server.
 
-A regular board uses local browser storage. The standalone file and server use separate storage. **Share → Create shared link** starts a shared copy on the current server. Open the same link in another browser to join. The default address works only on the host computer.
+## Build and test
 
-Everyone who has the link and can reach the server can edit, switch identities and reset the room. Use sample data and trusted participants. Room data includes team chat, attachments and table requests. SQLite stores it in the server’s temporary directory, where it may be cleared. Direct chat history stays in the browser. Saving a response to a task makes that response visible on the board.
+```sh
+pnpm -C frontend build
+pnpm -C frontend test:sharing
+```
 
-## Verification
+The build type-checks the app and writes `frontend/dist/`. The room server serves it at `/room/cafe`. Without a build the server falls back to the simpler [plain interface](../room/web/).
 
-- `pnpm build` type-checks the React app and builds both `dist/` and `Dispatch.html`.
-- `pnpm test:ui` uses installed Chrome to check the standalone build, including the board, local agents, mobile controls, preview editor and review flow.
-- `pnpm test:sharing` checks two independent browsers on the running server, file downloads, private chat isolation, provider errors, cancellation and retry. The default URL is `http://127.0.0.1:5173/`. Set `TEST_URL` to test another local port.
-- The automated suites use local guides or simulated provider responses. To check a live connection, ask each bot the same question and look for the **Codex** label.
+The [sharing test](tests/sharing.mjs) launches installed Google Chrome through Playwright, starts a temporary offline server and uses separate browser contexts. It covers the mobile client, desktop lead, delayed approval conflict, version comparison, sign-off, reset and blocked retry. It leaves the running demo room alone.
 
-Initial tasks live in `src/tasks.ts`. See [the image prompts](ARTWORK.md) for the artwork.
+## Code map
+
+- [API](src/api.ts) and [room updates](src/useRoom.ts) handle actions, snapshots and reconnects.
+- [Preview](src/Preview.tsx) shows sandboxed version pages, comparisons and comment pins.
+- [Review panel](src/ReviewPanel.tsx) handles requests, task edits, pins and check results.
+- [Board and activity](src/Board.tsx) show progress and agent history.
+- [Artwork](ARTWORK.md) records the generated café images and prompts.

@@ -160,7 +160,7 @@ function Workspace({ room, online, setRoom }: {
             <span className="role" title={name}>{who === 'client' ? 'Client' : 'Lead'} · {name}</span>
           </div>
           <div className="status-group">
-            <span className="model">{room.model === 'offline template' ? room.model : `Grok · ${room.model}`}</span>
+            <span className="model">{room.model === 'offline template' || room.model.startsWith('Grok Build') ? room.model : `Grok · ${room.model}`}</span>
             <span role="status" className={'waiting ' + (online ? room.waitingOn : 'offline')}>
               {online ? waiting[room.waitingOn] : 'Reconnecting…'}
             </span>

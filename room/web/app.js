@@ -19,19 +19,21 @@ function toast(msg, bad = false) {
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), 4200);
 }
 
-async function act(type, body = {}) {
+async function act(type, body = {}, seen = R) {
+  const previous = R;
   const by = ROLE === 'client' ? R?.clientName : R?.leadName;
   const r = await fetch(`/room/${ROOM}/actions`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type, by, seenVersion: R?.current ?? 0, seenPlan: R?.plan?.at, ...body }),
+    body: JSON.stringify({ type, by, seenVersion: seen?.current ?? 0, seenPlan: seen?.plan?.at, ...body }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     toast(j.error || r.statusText, true);
-    if (j.room) render(j.room);
+    if (j.room && R === previous) render(j.room);
     return null;
   }
-  render(j);
+  // The event stream can finish a build before its initiating POST returns.
+  if (R === previous) render(j);
   return j;
 }
 
@@ -42,7 +44,13 @@ function connect() {
   es.onerror = () => { es.close(); poll(); setTimeout(connect, 3000); };
 }
 async function poll() {
-  try { const r = await fetch(`/room/${ROOM}`, { headers: { accept: 'application/json' } }); if (r.ok) render(await r.json()); } catch { /* offline */ }
+  const previous = R;
+  try {
+    const r = await fetch(`/room/${ROOM}`, { headers: { accept: 'application/json' } });
+    if (!r.ok) return;
+    const snapshot = await r.json();
+    if (R === previous) render(snapshot);
+  } catch { /* offline */ }
 }
 
 // ------------------------------------------------------------------ preview frames
@@ -82,7 +90,7 @@ function changeLabel(c) {
 }
 
 function checkLine(c, status, plain) {
-  const ic = status === 'pass' ? '✓' : status === 'fail' ? '✗' : '·';
+  const ic = status === 'pass' ? '✓' : status === 'fail' ? '✗' : status === 'replaced' ? '–' : '·';
   let label = esc(c.label || c.id);
   if (c.kind === 'text_in_section') {
     label = c.change
@@ -95,8 +103,8 @@ function checkLine(c, status, plain) {
   } else if (c.kind === 'safe_markup') {
     label = plain ? 'No hidden code or outside links' : esc(c.label);
   }
-  const old = c.supersededBy ? ` old` : '';
-  const sub = c.supersededBy ? `replaced by ${c.supersededBy}` : (c.from && c.from !== 'system' ? `from ${esc(c.from)}` : 'always on');
+  const old = status === 'replaced' ? ' old' : '';
+  const sub = old ? `replaced by ${esc(c.supersededBy)}` : (c.from && c.from !== 'system' ? `from ${esc(c.from)}` : 'always on');
   return `<div class="chk ${status}${old}"><span class="ic">${ic}</span><span class="lbl">${label}</span><span class="id">${esc(c.id)} · ${sub}</span></div>`;
 }
 
@@ -113,7 +121,7 @@ function render(state) {
   const wEl = $('#waiting');
   wEl.textContent = w === 'nobody' ? 'Signed off' : w === ROLE ? 'Your turn' : `Waiting on: ${w === 'agents' ? 'Agents' : w === 'client' ? R.clientName : 'Lead'}`;
   wEl.className = 'waiting' + (w === ROLE ? ' you' : '') + (w === 'agents' ? ' agents' : '');
-  $('#model').textContent = R.model === 'offline template' ? 'offline template' : `Grok · ${R.model}`;
+  $('#model').textContent = R.model === 'offline template' || R.model.startsWith('Grok Build') ? R.model : `Grok · ${R.model}`;
   const other = ROLE === 'client' ? 'lead' : 'client';
   $('#switch').textContent = `Open ${other} view ↗`;
   $('#switch').href = location.pathname === '/plain' ? `/plain?as=${other}` : `/room/${ROOM}?as=${other}`;
@@ -138,15 +146,14 @@ function render(state) {
   $('#afterCap').textContent = `v${sel} · ${version.n === 0 ? 'original site' : `built by ${version.by}${version.source === 'offline template' ? ' (offline template)' : ''}`}${sel === R.current ? ' · latest' : ''}`;
 
   // approval
-  const approval = [...R.approvals].reverse().find(() => true);
+  const approval = R.approvals.find((a) => a.version === sel);
   $('#approved').classList.toggle('hidden', !approval);
   if (approval) $('#approved').textContent = `Approved v${approval.version} · ${approval.by} · ${fmtTime(approval.at)}`;
   const btn = $('#approve');
   const allPass = sel > 0 && Object.values(version.checks || {}).every((s) => s === 'pass');
-  const already = R.approvals.some((a) => a.version === sel);
   btn.classList.toggle('hidden', ROLE !== 'client' || sel === 0);
-  btn.textContent = already ? `Approved v${sel}` : `Approve v${sel}`;
-  btn.disabled = !allPass || already || R.building || sel !== R.current || (R.plan && R.plan.status !== 'built');
+  btn.textContent = approval ? `Approved v${sel}` : `Approve v${sel}`;
+  btn.disabled = !allPass || !!approval || R.building || sel !== R.current || (R.plan && R.plan.status !== 'built');
 
   // panels
   $('#clientPanel').classList.toggle('hidden', ROLE !== 'client');
@@ -163,8 +170,9 @@ function render(state) {
     `<h3>Your comments</h3>${commentsHtml(false) || '<p class="muted">No comments yet.</p>'}`);
 
   // ledger: status as of the selected version
-  const ledgerRows = R.checks.map((c) => {
-    const st = version.checks?.[c.id] ?? (c.supersededBy ? c.status : 'pending');
+  const checks = sel === R.current ? R.checks : R.checks.filter((c) => c.from === 'system' || c.id in version.checks);
+  const ledgerRows = checks.map((c) => {
+    const st = version.checks?.[c.id] ?? (c.supersededBy ? 'replaced' : 'pending');
     return checkLine(c, st, ROLE === 'client');
   });
   setHTML($('#ledger'), ledgerRows.join('') || '<p class="muted">No checks yet.</p>');
@@ -201,10 +209,10 @@ function renderLead() {
       <div class="task">
         <div class="t">${esc(t.id)} · ${esc(t.text)}</div>
         <div class="exp">check: ${esc(t.expectation.kind)} ${t.expectation.row ? `${esc(t.expectation.row)} = ${esc(t.expectation.value)}` : `${esc(t.expectation.label || '')} ${esc(t.expectation.href || '')}`}</div>
-        ${p.status === 'proposed' && t.expectation.kind === 'text_in_section' ? `<input data-edit="${esc(t.id)}" value="${esc(t.expectation.value)}" title="Change the hours before approving">` : ''}
+        ${p.status === 'proposed' && t.expectation.kind === 'text_in_section' ? `<input data-edit="${esc(t.id)}" aria-label="${esc(t.expectation.row)} hours" value="${esc(t.expectation.value)}" title="Change the hours before approving">` : ''}
       </div>`).join('');
     if (p.status === 'proposed') {
-      plan += `<label class="muted">Reviewer</label><input id="reviewer" value="${esc(R.clientName)}"><button class="primary" id="approvePlan" ${R.building ? 'disabled' : ''}>Approve &amp; build</button>`;
+      plan += `<label class="muted" for="reviewer">Reviewer</label><input id="reviewer" value="${esc(R.clientName)}"><button class="primary" id="approvePlan" ${R.building ? 'disabled' : ''}>Approve &amp; build</button>`;
     }
     if (p.status === 'failed') {
       plan += `<p style="color:var(--bad)">Blocked by Argus: ${esc((R.lastFailure?.checks || []).map((c) => `${c.id} ${c.message}`).join('; '))}</p><button class="gold" id="retry">Retry</button>`;
@@ -237,14 +245,15 @@ document.addEventListener('click', async (e) => {
       const reviewer = $('#reviewer')?.value;
       const edits = [...document.querySelectorAll('[data-edit]')].map((input) => ({ taskId: input.dataset.edit, value: input.value }));
       t.disabled = true;
+      // Only approve the plan reviewed here, including edits this click saved.
+      let seen = R;
       for (const edit of edits) {
-        const previous = R.plan?.tasks.find((task) => task.id === edit.taskId);
-        if (previous?.expectation.value !== edit.value && !await act('edit_plan', edit)) {
-          t.disabled = false;
-          return;
-        }
+        const previous = seen.plan?.tasks.find((task) => task.id === edit.taskId);
+        if (previous?.expectation.value === edit.value) continue;
+        seen = await act('edit_plan', edit, seen);
+        if (!seen) { t.disabled = false; return; }
       }
-      if (!await act('approve_plan', { reviewer })) t.disabled = false;
+      if (!await act('approve_plan', { reviewer }, seen)) t.disabled = false;
       break;
     }
     case 'retry': t.disabled = true; await act('retry'); break;

@@ -12,7 +12,8 @@ const live = process.argv[2] === '--live';
 if (process.argv.slice(2).length > Number(live)) throw new Error('Usage: node room/scripts/smoke.mjs [--live]');
 const config = fileURLToPath(new URL('../../.env', import.meta.url));
 if (live && existsSync(config)) process.loadEnvFile(config);
-if (live && !process.env.XAI_API_KEY?.trim()) throw new Error('Live smoke requires XAI_API_KEY');
+const sdk = !!process.env.DISPATCH_BUILD_KEY?.trim();
+if (live && !sdk && !process.env.XAI_API_KEY?.trim()) throw new Error('Live smoke requires DISPATCH_BUILD_KEY or XAI_API_KEY');
 const data = await mkdtemp(join(tmpdir(), 'dispatch-smoke-'));
 const child = fork(new URL('../src/server.mjs', import.meta.url), [], {
   env: { ...process.env, MOCK: String(!live), ROOM_DATA_DIR: data, ROOM_HOST: '127.0.0.1', ROOM_PORT: '0' },
@@ -106,6 +107,10 @@ async function smoke(BASE) {
   for (const agent of ['Planner', 'Builder']) {
     assert.equal(sources.filter(([name]) => name === agent).length, 2);
   }
-  assert.ok(sources.every(([, source]) => source === (live ? 'grok' : 'offline template')), 'Unexpected agent fallback');
+  const expectedSource = !live ? 'offline template' : sdk ? 'grok build' : 'grok';
+  if (!sources.every(([, source]) => source === expectedSource)) {
+    for (const event of s.activity.filter((ev) => ev.agent === 'System' && ev.tone === 'bad')) console.error(event.text);
+    throw new Error('Unexpected agent fallback');
+  }
   console.log('\nAll demo steps passed.');
 }

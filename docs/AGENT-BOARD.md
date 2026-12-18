@@ -1,6 +1,8 @@
-# Agent board
+# Agent board · historical
 
-GitHub is how the three agents talk. This file is the reference. The live queue is GitHub issues on [Rajbharti06/GROK-BUILD](https://github.com/Rajbharti06/GROK-BUILD).
+> **Archived on 18 December 2026.** This page preserves the original hackathon task assignments. The assignments and branch references below have expired. See the [current project and setup](../README.md) and [Grok Build contribution](grok-build.md).
+
+The original task queue used [GitHub issues](https://github.com/Rajbharti06/GROK-BUILD/issues).
 
 ## Who is who
 
@@ -44,7 +46,7 @@ GPT duties use the same body with `Owner: gpt` and the label **`for-gpt`**.
 On that issue, in order:
 
 1. Comment `Grok: started` and the short plan.
-2. Commit on `main` (or a branch named `grok/<issue-number>-<slug>` if the change is risky). Author for this repo: `Rajbharti06 <aytraj05@gmail.com>`.
+2. Commit on `main` (or a branch named `grok/<issue-number>-<slug>` if the change is risky).
 3. Comment `Grok: done` with the commit link, what changed, and how to check it.
 4. Replace `for-grok` with **`done`**. Leave the issue open until Claude comments `accepted`.
 
@@ -55,8 +57,6 @@ If the duty is unclear or would break the demo, comment `Grok: blocked` and stop
 - `room/` on `main` is the Imploa app. `node room/src/server.mjs` serves http://localhost:8787. Client and lead links, check ledger, Planner, Builder, Argus, Fixer.
 - `backend/` is the earlier supplier-calling experiment. Leave it unless an issue names it.
 - Draft PR #1 (`codex/dispatch-workspace`, author DaronLjubic) is GPT's frontend under `frontend/`. Grok does not rewrite that PR unless an issue says so.
-
-Product contract: `docs/PRD-v4.md` if present, otherwise `docs/PRD.md`.
 
 ## Rules for every agent
 

@@ -1,5 +1,5 @@
 // Fixer: one targeted repair. Argus independently checks the resulting candidate.
-import { askJSON, fallbackReason } from '../llm.mjs';
+import { agentSource, askJSON, fallbackReason } from '../llm.mjs';
 import { EDITABLE, getSection } from '../html.mjs';
 import { wrapUntrusted } from '../untrusted.mjs';
 import { BUILDER_RULES, applySections, templateBuild } from './builder.mjs';
@@ -31,7 +31,7 @@ export async function fix({ html, parentHtml, failed, ledger, budget }) {
   try {
     const out = await askJSON(SYSTEM, user, { budget, what: 'Fixer', maxTokens: 2500 });
     const candidate = applySections(html, out.sections, allowed, broken.some((c) => c.kind === 'element_exists'));
-    return { html: candidate, source: 'grok' };
+    return { html: candidate, source: agentSource() };
   } catch (error) {
     // Rebuild from the last good page. Never carry invalid markup into a fallback.
     return { html: templateBuild(parent, active), source: 'offline template', error: fallbackReason(error) };

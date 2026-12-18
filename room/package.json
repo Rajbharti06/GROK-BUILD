@@ -2,10 +2,14 @@
   "name": "dispatch-room",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20.12" },
+  "engines": { "node": ">=22.13" },
+  "optionalDependencies": {
+    "@cursor/sdk": "1.6.1"
+  },
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "repair": "node scripts/repair.mjs"
   }
 }

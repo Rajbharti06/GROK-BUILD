@@ -133,7 +133,7 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   const port = server.address().port;
   process.send?.({ port });
-  console.log(`Dispatch room on http://localhost:${port}  (${isMock() ? 'offline template, set XAI_API_KEY for Grok' : `Grok ${modelName()}`})`);
+  console.log(`Dispatch room on http://localhost:${port}  (${isMock() ? 'offline template, set DISPATCH_BUILD_KEY or XAI_API_KEY for live agents' : modelName()})`);
   console.log(`  Client: http://localhost:${port}/room/cafe?as=client`);
   console.log(`  Lead:   http://localhost:${port}/room/cafe?as=lead`);
   console.log(`  UI:     ${hasDist() ? 'React build (frontend/dist)' : 'plain UI (room/web)'} · plain UI always at /plain`);
