@@ -72,13 +72,16 @@ export class Room {
 
   // ------------------------------------------------------------ guards
   /**
-   * Stale-action guard. TODO(Grok Build): implement and test in Grok Build (see docs/PRD.md §11):
-   * if action.seenVersion !== this.state.current for approve_version / approve_plan / dispatch_comment,
-   * throw new HttpError(409, `There's a newer version (v${current}). Review it first.`, this.snapshot()).
-   * Comments on older versions stay allowed on purpose.
+   * Stale-action guard (Grok Build, GitHub issue #3).
+   * approve_version / approve_plan / dispatch_comment require seenVersion === current.
+   * A missing seenVersion counts as stale. Comments on older versions stay allowed.
    */
-  staleGuard(_action) {
-    return null;
+  staleGuard(action) {
+    const guarded = action.type === 'approve_version' || action.type === 'approve_plan' || action.type === 'dispatch_comment';
+    if (!guarded) return;
+    if (Number(action.seenVersion) !== this.state.current) {
+      throw new HttpError(409, `There's a newer version (v${this.state.current}). Review it first.`, this.snapshot());
+    }
   }
 
   busyGuard() {

@@ -5,7 +5,7 @@
   "engines": { "node": ">=20.12" },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test src/checks.test.mjs",
+    "test": "node --test src/checks.test.mjs src/room.test.mjs",
     "smoke": "node scripts/smoke.mjs"
   }
 }
