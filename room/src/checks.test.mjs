@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { HERO_THEMES, heroTheme, setHeroTheme } from './theme.mjs';
 import { runCheck, runLedger, baseChecks } from './checks.mjs';
 import { setSection, getSection, extractTimes } from './html.mjs';
 
@@ -37,6 +38,32 @@ test('unchanged check catches a moved Monday or menu', () => {
   const monday = seed.replace('<th>Monday</th><td>07:30–18:00</td>', '<th>Monday</th><td>09:00–17:00</td>');
   assert.equal(runCheck(U, monday, seed).status, 'fail');
   assert.equal(runCheck(U, seed.replace('€3.20', '€2.80'), seed).status, 'fail');
+});
+
+test('a theme approval permits only the exact palette on the hero and can restore the original', () => {
+  const green = setHeroTheme(seed, 'green');
+  const C3 = { id: 'C3', kind: 'section_theme', section: 'hero', expect: { theme: 'green' } };
+  const ledger = [...baseChecks(), C3];
+  assert.equal(runLedger(ledger, green, seed).passed, true);
+  assert.equal(runLedger(ledger, seed, seed).passed, false);
+  assert.equal(runLedger(baseChecks(), green, seed).passed, false);
+  assert.equal(runLedger(ledger, setHeroTheme(seed, 'blue'), seed).passed, false);
+  for (const candidate of [
+    green.replace('#064e3b', '#000000'),
+    green.replace('</head>', '<style>body{display:none}</style></head>'),
+    green.replace('<title>', '<script>alert(1)</script><title>'),
+    setSection(green, 'hero', '<style>body{display:none}</style><p>Hello</p>'),
+  ]) {
+    assert.equal(runLedger(ledger, candidate, seed).checks[0].status, 'fail');
+  }
+  for (const name of HERO_THEMES) {
+    const next = setHeroTheme(green, name);
+    assert.equal(heroTheme(next), name);
+    assert.equal(setHeroTheme(next, 'classic'), seed);
+  }
+  for (const bad of ['purple', 'constructor', 'green}</style>', null]) {
+    assert.throws(() => setHeroTheme(seed, bad));
+  }
 });
 
 test('superseded checks are skipped', () => {

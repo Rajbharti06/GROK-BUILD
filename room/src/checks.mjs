@@ -1,5 +1,6 @@
 // The check ledger's rules. Pure functions, no I/O, no model.
 // Result shape follows The-Orchestrator's quality gate: { passed, checks: [{ id, status, message }] }.
+import { HERO_THEMES, heroTheme, setHeroTheme } from './theme.mjs';
 import { EDITABLE, getSection, normTime, rowText, setSection, textOf } from './html.mjs';
 
 const ALLOWED_TAGS = new Set(['h1', 'h2', 'h3', 'p', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'button', 'span', 'strong', 'em', 'br', 'div']);
@@ -55,6 +56,10 @@ export function runCheck(check, html, parentHtml) {
       const why = safeMarkup(html, parentHtml);
       return why ? fail(why) : pass('No scripts, handlers or outside links');
     }
+    case 'section_theme': {
+      if (check.section !== 'hero' || !HERO_THEMES.includes(e.theme)) return fail('Unknown hero theme');
+      return heroTheme(html) === e.theme ? pass(`Hero uses the ${e.theme} theme`) : fail(`Expected the ${e.theme} hero theme`);
+    }
     case 'text_in_section': {
       const sec = getSection(html, check.section);
       if (sec == null) return fail(`#${check.section} is missing`);
@@ -103,7 +108,12 @@ export function runCheck(check, html, parentHtml) {
 /** Run every active (not superseded) check in the ledger. */
 export function runLedger(ledger, html, parentHtml) {
   const active = ledger.filter((c) => !c.supersededBy);
-  const checks = active.map((c) => runCheck(c, html, parentHtml));
+  // Compare against the exact shell authorized by the ledger. An arbitrary style
+  // block, an extra copy or even a different approved color still fails C0.
+  const theme = active.find((c) => c.kind === 'section_theme' && c.section === 'hero')?.expect?.theme;
+  const expected = parentHtml && HERO_THEMES.includes(theme) && heroTheme(parentHtml)
+    ? setHeroTheme(parentHtml, theme) : parentHtml;
+  const checks = active.map((c) => runCheck(c, html, c.kind === 'safe_markup' ? expected : parentHtml));
   return { passed: checks.every((c) => c.status === 'pass'), checks };
 }
 

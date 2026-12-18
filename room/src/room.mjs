@@ -195,10 +195,32 @@ export class Room {
         this.save();
         return;
       }
+      case 'edit_comment': {
+        this.busyGuard();
+        const k = s.comments.find((c) => c.id === action.commentId);
+        if (!k || k.status !== 'open' || !k.needsHuman) {
+          throw new HttpError(409, 'This pin has already changed. Review it first.', this.snapshot());
+        }
+        const text = typeof action.text === 'string' ? action.text.trim().slice(0, 400) : '';
+        const normalize = (v) => v.trim().replace(/\s+/g, ' ').toLowerCase();
+        if (!text || normalize(text) === normalize(k.text)) throw new HttpError(400, 'Revise the request before saving it.');
+        k.text = text;
+        delete k.needsHuman;
+        if (s.plannerReply?.forComment === k.id) s.plannerReply = null;
+        s.waitingOn = 'lead';
+        this.log(by === s.leadName ? 'Lead' : 'Client', `Revised ${k.id}: "${text}"`, 'info', { by: by || k.by });
+        this.flagInjection(k.id, text);
+        this.save();
+        return;
+      }
       case 'dispatch_comment': {
         this.busyGuard();
         const k = s.comments.find((c) => c.id === action.commentId && c.status === 'open');
         if (!k) throw new HttpError(400, 'No open comment with that id.');
+        if (k.needsHuman) throw new HttpError(409, 'Revise this pin before sending it again.', this.snapshot());
+        if (action.seenText !== undefined && action.seenText !== k.text) {
+          throw new HttpError(409, 'This pin changed. Review it first.', this.snapshot());
+        }
         k.status = 'dispatched';
         this.log('Lead', `Dispatched ${k.id} to the agents`, 'info');
         const context = k.row ? `${k.row}: ${k.text}` : k.text;
@@ -278,13 +300,18 @@ export class Room {
     this.save();
     try {
       const html = this.html(s.current);
-      const out = await plan({ message, html, ledger: s.checks, budget: this.budget });
+      const pin = s.comments.find((k) => k.id === commentId);
+      const out = await plan({ message, section: pin?.section, html, ledger: s.checks, budget: this.budget });
+      const attribution = pin ? { source: out.source, forComment: pin.id } : { source: out.source };
       this.recordFallback(out);
       if (out.clarification && !out.tasks.length && !out.outOfScope) {
-        s.plannerReply = { kind: 'clarify', text: out.clarification, source: out.source };
-        this.log('Planner', out.clarification, 'info', { source: out.source });
+        s.plannerReply = { kind: 'clarify', text: out.clarification, ...attribution };
+        this.log('Planner', out.clarification, 'info', attribution);
       }
-      if (out.outOfScope) this.log('Planner', `Needs a human: ${out.outOfScope}`, 'bad', { source: out.source });
+      if (out.outOfScope) this.log('Planner', `Needs a human: ${out.outOfScope}`, 'bad', attribution);
+      if (pin && (out.outOfScope || !out.tasks.length)) {
+        pin.needsHuman = out.outOfScope || out.clarification || 'Add more detail to this pin.';
+      }
       // Only a human can decide which parts of a mixed request to approve.
       // A dispatch must never mark an unsupported part of a pin as resolved.
       if (out.tasks.length && !(commentId && out.outOfScope)) {
@@ -321,8 +348,10 @@ export class Room {
     for (const [i, t] of p.tasks.entries()) {
       const e = t.expectation;
       const field = e.kind === 'text_in_section' ? 'row' : e.kind === 'link_target_exists' ? 'href' : 'label';
-      const old = ledger.find((c) => !c.supersededBy && c.kind === e.kind && c.section === t.section && c.expect[field] === e[field]);
-      if (old && (e.kind === 'text_in_section' ? old.expect.value === e.value : old.expect.label === e.label)) {
+      const value = e.kind === 'text_in_section' ? 'value' : e.kind === 'section_theme' ? 'theme' : 'label';
+      const old = ledger.find((c) => !c.supersededBy && c.kind === e.kind && c.section === t.section &&
+        (e.kind === 'section_theme' || c.expect[field] === e[field]));
+      if (old && old.expect[value] === e[value]) {
         ids.push(old.id);
         continue;
       }
@@ -333,7 +362,7 @@ export class Room {
       if (old) {
         old.supersededBy = id;
         check.supersedes = old.id;
-        if (check.kind === 'text_in_section') check.change = { from: old.expect.value, to: check.expect.value };
+        if (value !== 'label') check.change = { from: old.expect[value], to: check.expect[value] };
       }
       ledger.push(check);
       ids.push(id);

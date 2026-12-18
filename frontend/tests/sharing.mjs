@@ -13,10 +13,26 @@ const host = '127.0.0.1'
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const sunday = (page, version) =>
   page.frameLocator('iframe[title="v' + version + '"]').getByRole('row', { name: /Sunday/ })
+const hero = (page, version) => page.frameLocator('iframe[title="v' + version + '"]').locator('#hero')
+const heroColor = (page, version) => hero(page, version).evaluate((element) => getComputedStyle(element).backgroundColor)
+const pinCard = (page, text) => page.locator('.feedback-item').filter({ hasText: text })
+
+async function postPin(client, version, label, target, text) {
+  await button(client, 'Add pin').tap()
+  // The overlay and iframe share an origin. Measure the live target at the phone's current layout.
+  const position = await target.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  })
+  await client.locator('.pin-overlay').tap({ position })
+  await client.getByText('v' + version + ' · ' + label, { exact: true }).waitFor()
+  await client.getByLabel('Pin comment').fill(text)
+  await button(client, 'Post pin').tap()
+}
 
 let server, browser
 try {
-  for (const dir of ['room/src', 'room/seed', 'frontend/dist']) {
+  for (const dir of ['room/src', 'room/seed', 'room/web', 'frontend/dist']) {
     await cp(new URL('../../' + dir, import.meta.url), join(root, dir), { recursive: true })
   }
   const probe = createServer().listen(0, host)
@@ -95,16 +111,7 @@ try {
   const pending = (await posted).postDataJSON()
   assert.equal(pending.type, 'approve_version')
   assert.equal(pending.seenVersion, 1)
-  await button(client, 'Add pin').tap()
-  // The overlay and iframe share an origin. Measure the live row, not a hardcoded screen position.
-  const position = await row.getByText('Sunday', { exact: true }).evaluate((cell) => {
-    const box = cell.getBoundingClientRect()
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  })
-  await client.locator('.pin-overlay').tap({ position })
-  await client.getByText('v1 · Sunday', { exact: true }).waitFor()
-  await client.getByLabel('Pin comment').fill('Close at 16:00 instead.')
-  await button(client, 'Post pin').tap()
+  await postPin(client, 1, 'Sunday', row.getByText('Sunday', { exact: true }), 'Close at 16:00 instead.')
   await lead.getByText('Close at 16:00 instead.', { exact: true }).waitFor()
   await button(lead, 'Send to agents').click()
 
@@ -143,6 +150,74 @@ try {
   const log = await lead.getByRole('log').innerText()
   assert.match(log, /\[offline template\]/)
   assert.match(log, /Approved v2/)
+
+  // A signed-off page can receive a new visual pin. One dispatch must produce a visible change.
+  await button(lead, 'Preview').click()
+  const sends = []
+  lead.on('request', (req) => {
+    if (req.url() !== endpoint || req.method() !== 'POST') return
+    const action = req.postDataJSON()
+    if (action.type === 'dispatch_comment') sends.push(action.commentId)
+  })
+  const green = 'rgb(6, 78, 59)'
+  const original = await heroColor(client, 2)
+  assert.notEqual(original, green)
+  const signedPage = await (await client.request.get(origin + '/room/cafe/v/2')).text()
+  const theme = 'make it look different and green'
+  await postPin(client, 2, 'hero', hero(client, 2).locator('h1'), theme)
+  await button(client, 'Pin K2 · hero').waitFor()
+  await button(pinCard(lead, theme), 'Send to agents').click()
+  await pinCard(client, theme).getByText('resolved in v3 ✓', { exact: true }).waitFor()
+  await client.locator('.ledger').getByText('Hero theme · green', { exact: true }).waitFor()
+  assert.deepEqual(sends, ['K2'])
+  assert.equal(await button(lead, 'Send to agents').count(), 0)
+  assert.equal(await heroColor(client, 3), green)
+  assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 5)
+  const state = await (await client.request.get(origin + '/room/cafe')).json()
+  const check = state.checks.find((c) => c.from === 'comment K2' && c.kind === 'section_theme')
+  assert.equal(check?.section, 'hero')
+  assert.equal(check.expect.theme, 'green')
+  assert.equal(state.versions[3].checks[check.id], 'pass')
+  const banner = hero(client, 3)
+  assert.equal(await banner.locator('a, button').count(), 1)
+  const booking = banner.getByRole('link', { name: 'Reserve a table', exact: true })
+  assert.equal(await booking.getAttribute('href'), '#booking')
+  await booking.tap()
+  await client.waitForFunction(() => document.querySelector('.pv-window').scrollTop > 0)
+  assert.equal(await (await client.request.get(origin + '/room/cafe/v/2')).text(), signedPage)
+  await client.getByLabel('Preview version').selectOption('2')
+  assert.equal(await heroColor(client, 2), original)
+  await button(client, 'Pin K2 · hero').tap()
+  await client.locator('.pv-card').getByText('resolved in v3 ✓', { exact: true }).waitFor()
+  await client.getByRole('button', { name: /Review latest version/ }).tap()
+
+  // Unsupported instructions stay on the original pin and cannot be dispatched in a loop.
+  const unsupported = 'Send me an invoice for the new opening hours'
+  await postPin(client, 3, 'Sunday', sunday(client, 3).getByText('Sunday', { exact: true }), unsupported)
+  const pendingPin = pinCard(lead, unsupported)
+  await button(pendingPin, 'Send to agents').click()
+  await pendingPin.getByText(/Revise this pin before sending it again/).waitFor()
+  assert.equal(await button(lead, 'Send to agents').count(), 0)
+  assert.equal(await client.getByLabel('Preview version').inputValue(), '3')
+  assert.deepEqual(sends, ['K2', 'K3'])
+  const plain = await lead.context().newPage()
+  await plain.goto(origin + '/plain?as=lead')
+  await plain.locator('#commentsCard').getByText('Revise pin', { exact: true }).waitFor()
+  assert.equal(await plain.locator('[data-dispatch]').count(), 0)
+  await plain.locator('#ledger').getByText('Hero theme · green', { exact: true }).waitFor()
+  await plain.close()
+
+  const revised = 'Close at 17:00 instead.'
+  await button(pendingPin, 'Revise pin').click()
+  await lead.getByLabel('Revise pin K3', { exact: true }).fill(revised)
+  await button(lead, 'Save revision').click()
+  await button(pinCard(lead, revised), 'Send to agents').click()
+  await pinCard(client, revised).getByText('resolved in v4 ✓', { exact: true }).waitFor()
+  await sunday(client, 4).getByText('09:00–17:00').waitFor()
+  assert.equal(await heroColor(client, 4), green)
+  assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 5)
+  assert.deepEqual(sends, ['K2', 'K3', 'K3'])
+
   await button(lead, 'Reset demo').click()
   await button(lead.getByRole('dialog'), 'Reset demo').click()
   await sunday(client, 0).getByText('Closed').waitFor()
@@ -156,7 +231,7 @@ try {
   await button(lead, 'Retry').waitFor()
   assert.equal(await client.getByLabel('Preview version').inputValue(), '0')
   assert.deepEqual(errors, [])
-  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, reset and blocked retry.')
+  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, green hero, pin revision, reset and blocked retry.')
 } finally {
   await browser?.close()
   if (server?.kill()) await once(server, 'exit')

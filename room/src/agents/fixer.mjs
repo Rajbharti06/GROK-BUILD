@@ -1,8 +1,9 @@
 // Fixer: one targeted repair. Argus independently checks the resulting candidate.
 import { agentSource, allowOfflineOrThrow, askJSON } from '../llm.mjs';
+import { safeMarkup } from '../checks.mjs';
 import { EDITABLE, getSection } from '../html.mjs';
 import { wrapUntrusted } from '../untrusted.mjs';
-import { BUILDER_RULES, applySections, templateBuild } from './builder.mjs';
+import { BUILDER_RULES, applySections, renderTheme, templateBuild } from './builder.mjs';
 
 const SYSTEM = 'You are the Fixer in Dispatch. Fix only failed checks in the specified sections. Use the parent as a reference to restore protected content. Keep passing checks intact.\n' + BUILDER_RULES;
 
@@ -10,7 +11,13 @@ export async function fix({ html, parentHtml, failed, ledger, budget }) {
   const parent = parentHtml || html;
   const active = ledger.filter((c) => !c.supersededBy);
   const broken = active.filter((c) => failed.some((f) => f.id === c.id));
-  const allowed = EDITABLE.filter((id) => broken.some((c) => {
+  // A missing theme also fails the shell comparison. Only ask for a markup
+  // repair if a problem remains after restoring the approved palette.
+  const themed = renderTheme(html, broken);
+  const content = broken.filter((c) => c.kind !== 'section_theme' &&
+    !(c.kind === 'safe_markup' && themed !== html && !safeMarkup(themed, renderTheme(parent, broken))));
+  if (!content.length && broken.length) return { html: themed, source: 'theme renderer' };
+  const allowed = EDITABLE.filter((id) => content.some((c) => {
     // The global safety and unchanged checks span more than their ledger section.
     if (c.kind === 'safe_markup') {
       const problem = failed.find((f) => f.id === c.id)?.message.match(/#(hours|hero)\b/);
@@ -20,8 +27,8 @@ export async function fix({ html, parentHtml, failed, ledger, budget }) {
   }));
   const user = [
     'Repair only these sections: ' + allowed.join(', '),
-    wrapUntrusted('review failures', JSON.stringify(failed)),
-    'Required checks:', JSON.stringify(active.filter((c) => c.locked || allowed.includes(c.section))
+    wrapUntrusted('review failures', JSON.stringify(failed.filter((f) => content.some((c) => c.id === f.id)))),
+    'Required checks:', JSON.stringify(active.filter((c) => c.kind !== 'section_theme' && (c.locked || allowed.includes(c.section)))
       .map(({ id, kind, section, expect }) => ({ id, kind, section, expect }))),
     ...allowed.flatMap((id) => [
       wrapUntrusted('parent ' + id, getSection(parent, id)),
@@ -30,7 +37,7 @@ export async function fix({ html, parentHtml, failed, ledger, budget }) {
   ].join('\n');
   try {
     const out = await askJSON(SYSTEM, user, { budget, what: 'Fixer', maxTokens: 2500 });
-    const candidate = applySections(html, out.sections, allowed, broken.some((c) => c.kind === 'element_exists'));
+    const candidate = applySections(themed, out.sections, allowed, broken.some((c) => c.kind === 'element_exists'));
     return { html: candidate, source: agentSource() };
   } catch (error) {
     const reason = allowOfflineOrThrow(error);

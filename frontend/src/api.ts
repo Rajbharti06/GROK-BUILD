@@ -4,9 +4,10 @@
 export type Who = 'client' | 'lead'
 export type CheckStatus = 'pass' | 'fail' | 'pending'
 export type SectionId = 'hero' | 'hours' | 'menu' | 'booking'
-export type CheckKind = 'text_in_section' | 'link_target_exists' | 'element_exists' | 'unchanged' | 'safe_markup'
+export type CheckKind = 'text_in_section' | 'link_target_exists' | 'element_exists' | 'unchanged' | 'safe_markup' | 'section_theme'
+export const heroThemes = ['green', 'blue', 'rose', 'amber', 'plum', 'classic'] as const
 
-export interface Expect { row?: string; value?: string; forbid?: string; href?: string; label?: string; rows?: string[] }
+export interface Expect { row?: string; value?: string; forbid?: string; href?: string; label?: string; rows?: string[]; theme?: typeof heroThemes[number] }
 export interface Task { id: string; text: string; section: 'hours' | 'hero'; label: string; expectation: Expect & { kind: CheckKind } }
 export interface Check {
   id: string; from: string; label: string; kind: CheckKind; section: string; expect: Expect
@@ -19,11 +20,11 @@ export interface Version {
 }
 export interface Comment {
   id: string; version: number; section: SectionId; row: string | null; text: string; by: string; at: string
-  status: 'open' | 'dispatched' | 'resolved'; resolvedIn?: number
+  status: 'open' | 'dispatched' | 'resolved'; resolvedIn?: number; needsHuman?: string
 }
 export interface Activity {
   at: string; agent: 'Planner' | 'Builder' | 'Argus' | 'Fixer' | 'Client' | 'Lead' | 'System'
-  text: string; tone: 'info' | 'ok' | 'bad'; source?: string
+  text: string; tone: 'info' | 'ok' | 'bad'; source?: string; forComment?: string | null
 }
 export interface Plan {
   status: 'proposed' | 'approved' | 'built' | 'failed'; tasks: Task[]; source: string; at?: string
@@ -33,7 +34,7 @@ export interface Room {
   id: string; venue: string; clientName: string; leadName: string; model: string
   waitingOn: 'client' | 'lead' | 'agents' | 'nobody'; building: boolean; current: number
   brief: { text: string; by: string; at: string } | null
-  plannerReply?: { text: string; source: string; kind: 'clarify' | 'error' } | null
+  plannerReply?: { text: string; source: string; kind: 'clarify' | 'error'; forComment?: string | null } | null
   versions: Version[]; plan: Plan | null; checks: Check[]; comments: Comment[]
   approvals: { version: number; by: string; at: string }[]; activity: Activity[]
   lastFailure?: { at: string; checks: { id: string; message: string }[] } | null
@@ -44,7 +45,8 @@ export type Action =
   | { type: 'edit_plan'; taskId: string; value: string }
   | { type: 'approve_plan'; reviewer?: string }
   | { type: 'comment'; version: number; section: SectionId; row?: string | null; text: string }
-  | { type: 'dispatch_comment'; commentId: string }
+  | { type: 'edit_comment'; commentId: string; text: string }
+  | { type: 'dispatch_comment'; commentId: string; seenText: string }
   | { type: 'approve_version'; version: number }
   | { type: 'retry' }
   | { type: 'reset' }
@@ -95,6 +97,7 @@ export function checkLabel(c: Check): string {
     return `${c.expect.row} hours · ${c.change.from} → ${c.change.to}`
   }
   if (c.kind === 'text_in_section') return `${c.expect.row} hours · ${c.expect.value}`
+  if (c.kind === 'section_theme' && c.expect.theme) return `Hero theme · ${c.expect.theme}`
   if (c.kind === 'link_target_exists') {
     const target = c.expect.href?.replace(/^#/, '')
     if (!target) return c.label

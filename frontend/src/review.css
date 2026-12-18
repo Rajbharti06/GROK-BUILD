@@ -173,6 +173,28 @@
 .pin-meta .open { color: #bb4214; }
 .pin-meta .dispatched { color: #5b4290; }
 .feedback-item .btn { margin: 10px 0 0 auto; min-height: 32px; font-size: 12px; }
+.pin-reason {
+  margin-top: 9px;
+  padding: 9px 11px;
+  background: #fff3ea;
+  color: #923a13;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.pin-reason strong { display: block; margin-top: 4px; font-weight: 610; }
+.pin-revision { margin-top: 12px; }
+.pin-revision label { font-weight: 570; }
+.pin-revision textarea {
+  display: block;
+  margin-block: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #d5d7de;
+  border-radius: 8px;
+  resize: vertical;
+}
+.revision-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.revision-actions .btn { margin-left: 0; }
 @media (max-width: 800px), (max-height: 700px) {
   .review-panel { display: flex; flex-direction: column; }
   .review-panel > * { flex: none; }
@@ -183,6 +205,6 @@
 }
 @media (max-width: 800px) {
   .review-panel { width: 100%; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
-  .composer textarea, .plan-tasks input { font-size: 16px; }
+  .composer textarea, .plan-tasks input, .pin-revision textarea { font-size: 16px; }
   .composer .btn, .feedback-item .btn { min-height: 38px; }
 }

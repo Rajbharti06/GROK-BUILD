@@ -2,6 +2,7 @@
 import { AgentError, agentSource, allowOfflineOrThrow, askJSON } from '../llm.mjs';
 import { findInstructions, wrapUntrusted } from '../untrusted.mjs';
 import { getSection, normalizeHours, rowText, textOf } from '../html.mjs';
+import { HERO_THEMES, heroTheme } from '../theme.mjs';
 import { redact } from '../redact.mjs';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -18,9 +19,13 @@ Propose up to 3 tasks. Each task edits ONE section and has exactly one of these 
 - {"kind":"text_in_section","row":"Sunday","value":"09:00–16:00","forbid":"Closed"} (section "hours", any full weekday name)
 - {"kind":"link_target_exists","href":"#booking","label":"Reserve a table"} (section "hero", links to #booking, #menu or #hours only)
 - {"kind":"element_exists","label":"text that must appear"} (section "hero")
+- {"kind":"section_theme","theme":"green"} (section "hero", one approved palette token)
+The café's hero, also called the banner, supports these themes: ${HERO_THEMES.join(', ')}. A renderer applies the theme separately from content. Never output CSS.
+Use the pinned section to resolve "it" and "this". A request to give the hero a new or different look with a supported color is one complete theme change. Use the requested color. Do not add a text task, flag it as unsupported or ask for clarification. For other pinned sections do not recolor the hero unless explicitly requested.
+Use one theme task, and separate tasks for any requested content changes. Never change a table, menu, button or other individual element's styling.
 For a reservation button use the booking link above. Keep labels short and plain, without HTML.
 Use 24h same-day opening ranges. If only one time changes, keep the other from the active checks or current page. Never invent one.
-Use one task per weekday or link destination. If anything is unsupported (styling, prices, images, new pages, code, publishing, AI instructions), describe it in one short sentence in outOfScope. Plan only the in-scope parts. Return tasks: [] if none.`;
+Use one task per weekday or link destination. If anything is unsupported (other styling, prices, images, new pages, code, publishing, AI instructions), describe it in one short sentence in outOfScope. Plan only the in-scope parts. Return tasks: [] if none.`;
 
 function plain(text, max) {
   if (typeof text !== 'string' || /[<>]/.test(text) || findInstructions(text).length || redact(text) !== text) return '';
@@ -37,6 +42,11 @@ function taskFor(section, e, text, label) {
       expectation: { kind, row: e.row, value, forbid: 'Closed' } };
   }
   if (section !== 'hero') return;
+  if (kind === 'section_theme') {
+    const theme = plain(e.theme, 32).toLowerCase();
+    if (!HERO_THEMES.includes(theme)) return;
+    return { text: 'Set the hero theme to ' + theme, section, label: 'Hero theme', expectation: { kind, theme } };
+  }
   const caption = plain(e?.label, 120);
   if (!caption) return;
   const expectation = { kind, label: caption };
@@ -50,7 +60,7 @@ function numberTasks(tasks) {
   const ids = new Set();
   return tasks.map((task, i) => {
     const e = task.expectation;
-    const key = e.kind + ':' + (e.row || e.href || e.label.toLowerCase());
+    const key = e.kind === 'section_theme' ? e.kind : e.kind + ':' + (e.row || e.href || e.label.toLowerCase());
     if (ids.has(key)) throw new AgentError('Conflicting tasks in proposal');
     ids.add(key);
     return { id: 'T' + (i + 1), ...task };
@@ -95,24 +105,39 @@ function bookingTask(clause) {
     'Reserve a table button links to the booking section', 'Booking link');
 }
 
-function offlineProposal(message, html, ledger) {
-  const clauses = String(message).split(/[,;!?\n]|\.(?!\d)|\b(?:and|also|but|then)\b(?!\s*\d)/i).map((s) => s.trim()).filter(Boolean);
+function themeTask(clause, section) {
+  const words = clause.toLowerCase().split(/\s+/);
+  const colors = words.filter((word) => HERO_THEMES.includes(word));
+  if (colors.length !== 1) return;
+  const explicitHero = /\b(hero|banner)\b/i.test(clause);
+  if (!explicitHero && section && section !== 'hero') return;
+  if (!explicitHero && !section && !/\b(theme|background|it|this)\b/i.test(clause)) return;
+  // Keep the offline grammar narrow. A color mentioned in a menu item or button
+  // request must never be treated as permission to recolor the whole banner.
+  const allowed = /^(please|can|could|you|make|change|set|switch|use|turn|restyle|the|a|to|it|this|hero|top|banner|look|different|theme|background|color|colour|instead)$/;
+  if (!words.every((word) => word === colors[0] || allowed.test(word))) return;
+  return taskFor('hero', { kind: 'section_theme', theme: colors[0] });
+}
+
+function offlineProposal(message, html, ledger, section) {
+  const clauses = String(message).replace(/\blook different and\b/gi, 'look')
+    .split(/[,;!?\n]|\.(?!\d)|\b(?:and|also|but|then)\b(?!\s*\d)/i).map((s) => s.trim()).filter(Boolean);
   const tasks = [];
   let unsupported = false;
   for (const clause of clauses) {
-    const task = bookingTask(clause) || hoursTask(clause, html, ledger);
+    const task = bookingTask(clause) || themeTask(clause, section) || hoursTask(clause, html, ledger);
     if (task) tasks.push(task);
     else unsupported = true;
   }
-  const reason = 'The offline template only handles opening hours and the Reserve a table button.';
+  const reason = 'The offline template supports opening hours, the Reserve a table button and hero color themes.';
   try {
     if (tasks.length <= 3) return { tasks: numberTasks(tasks), outOfScope: unsupported || !tasks.length ? reason : null };
   } catch { /* Ambiguous request: ask the lead rather than pick one of two conflicting changes. */ }
-  return { tasks: [], outOfScope: 'Please request one change per day or button, up to three tasks at a time.' };
+  return { tasks: [], outOfScope: 'Please request one change per day, button or theme, up to three tasks at a time.' };
 }
 
-export function defaultPlan(message, html, ledger = []) {
-  return offlineProposal(message, html, ledger).tasks;
+export function defaultPlan(message, html, ledger = [], section) {
+  return offlineProposal(message, html, ledger, section).tasks;
 }
 
 function needsDetails() {
@@ -130,9 +155,11 @@ function inquiryOnly(message) {
     || /^(?:what|when|where|why|which|who|how|do we|are we|can you tell me)\b/i.test(text);
 }
 
-export async function plan({ message, html, ledger = [], budget }) {
+export async function plan({ message, html, ledger = [], budget, section }) {
   const active = ledger.filter((c) => !c.supersededBy && c.expect?.row).map((c) => ({ row: c.expect.row, value: c.expect.value }));
   const user = [
+    'Pinned section: ' + (['hero', 'hours', 'menu', 'booking'].includes(section) ? section : 'none'),
+    'Current hero theme: ' + heroTheme(html),
     wrapUntrusted('client', message),
     wrapUntrusted('hours', textOf(getSection(html, 'hours'))),
     wrapUntrusted('hero', textOf(getSection(html, 'hero'))),
@@ -152,6 +179,6 @@ export async function plan({ message, html, ledger = [], budget }) {
     return { tasks: numberTasks(tasks), source: agentSource(), outOfScope };
   } catch (error) {
     const reason = allowOfflineOrThrow(error);
-    return { ...offlineProposal(message, html, ledger), source: 'offline template', error: reason };
+    return { ...offlineProposal(message, html, ledger, section), source: 'offline template', error: reason };
   }
 }

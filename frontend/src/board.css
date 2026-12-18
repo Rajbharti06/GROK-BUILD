@@ -186,6 +186,7 @@
   font-weight: 480;
 }
 .room-lane .card-approved { color: #17734b; }
+.room-lane .card-revision { color: #a63b16; }
 .room-lane .card-tag {
   padding: 2px 8px;
   margin-left: auto;

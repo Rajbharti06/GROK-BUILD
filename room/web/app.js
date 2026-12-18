@@ -98,6 +98,8 @@ function checkLine(c, status, plain) {
       : `${esc(c.expect.row)} hours · <span class="chg">${esc(c.expect.value)}</span>`;
   } else if (c.kind === 'link_target_exists') {
     label = `“${esc(c.expect.label)}” goes to the ${esc(c.expect.href.slice(1))} section`;
+  } else if (c.kind === 'section_theme') {
+    label = `Hero theme · ${esc(c.expect.theme)}`;
   } else if (c.kind === 'unchanged') {
     label = plain ? 'Menu and weekday hours · unchanged' : esc(c.label);
   } else if (c.kind === 'safe_markup') {
@@ -156,7 +158,7 @@ function render(state) {
   btn.disabled = !allPass || !!approval || R.building || sel !== R.current || (R.plan && R.plan.status !== 'built');
 
   // panels
-  const reply = R.plannerReply;
+  const reply = R.plannerReply?.forComment ? null : R.plannerReply;
   $('#plannerReply').classList.toggle('hidden', !reply);
   if (reply) {
     const title = reply.kind === 'error' ? 'Planner unavailable' : reply.source === 'grok build' ? 'Grok Build · Planner' : 'Planner';
@@ -190,12 +192,26 @@ function render(state) {
   if (nearBottom) feed.scrollTop = feed.scrollHeight;
 }
 
+function pinActions(k, withDispatch) {
+  if (k.status !== 'open') return '';
+  const disabled = R.building ? 'disabled' : '';
+  if (k.needsHuman) {
+    return `<p role="status">${esc(k.needsHuman)} Revise this pin before sending it again.</p>
+      <details>
+        <summary>Revise pin</summary>
+        <textarea rows="3" maxlength="400" aria-label="Revise pin ${esc(k.id)}">${esc(k.text)}</textarea>
+        <button data-revise="${esc(k.id)}" ${disabled}>Save revision</button>
+      </details>`;
+  }
+  return withDispatch ? `<button class="gold" data-dispatch="${esc(k.id)}" ${disabled}>Dispatch to agents</button>` : '';
+}
+
 function commentsHtml(withDispatch) {
   return R.comments.slice().reverse().map((k) => `
     <div class="comment ${k.status}">
       <div>${esc(k.text)}</div>
       <div class="meta">${esc(k.id)} · ${esc(k.by)} on v${k.version}${k.row ? ` · ${esc(k.row)} row` : ` · #${esc(k.section)}`} · ${k.status === 'resolved' ? `resolved in v${k.resolvedIn} ✓` : esc(k.status)}</div>
-      ${withDispatch && k.status === 'open' ? `<button class="gold" data-dispatch="${esc(k.id)}" ${R.building ? 'disabled' : ''}>Dispatch to agents</button>` : ''}
+      ${pinActions(k, withDispatch)}
     </div>`).join('');
 }
 
@@ -206,7 +222,7 @@ function renderLead() {
   let plan = '<h3>Plan</h3>';
   if (!p) {
     const last = R.activity.findLast((event) => event.agent === 'Planner');
-    plan += '<p class="muted">' + (last?.text.startsWith('Needs a human') ? esc(last.text) : 'The Planner will propose tasks here.') + '</p>';
+    plan += '<p class="muted">' + (!last?.forComment && last?.text.startsWith('Needs a human') ? esc(last.text) : 'The Planner will propose tasks here.') + '</p>';
   }
   else {
     plan += `<p class="muted">Status: <b>${esc(p.status)}</b>${p.forComment ? ` · from ${esc(p.forComment)}` : ''} · <span class="src">${esc(p.source)}</span></p>`;
@@ -214,7 +230,7 @@ function renderLead() {
     plan += p.tasks.map((t) => `
       <div class="task">
         <div class="t">${esc(t.id)} · ${esc(t.text)}</div>
-        <div class="exp">check: ${esc(t.expectation.kind)} ${t.expectation.row ? `${esc(t.expectation.row)} = ${esc(t.expectation.value)}` : `${esc(t.expectation.label || '')} ${esc(t.expectation.href || '')}`}</div>
+        <div class="exp">check: ${esc(t.expectation.kind)} ${t.expectation.row ? `${esc(t.expectation.row)} = ${esc(t.expectation.value)}` : `${esc(t.expectation.label || t.expectation.theme || '')} ${esc(t.expectation.href || '')}`}</div>
         ${p.status === 'proposed' && t.expectation.kind === 'text_in_section' ? `<input data-edit="${esc(t.id)}" aria-label="${esc(t.expectation.row)} hours" value="${esc(t.expectation.value)}" title="Change the hours before approving">` : ''}
       </div>`).join('');
     if (p.status === 'proposed') {
@@ -233,7 +249,21 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   if (t.dataset.v) { sel = Number(t.dataset.v); render(R); return; }
-  if (t.dataset.dispatch) { t.disabled = true; await act('dispatch_comment', { commentId: t.dataset.dispatch }); return; }
+  if (t.dataset.revise) {
+    const commentId = t.dataset.revise;
+    const text = t.closest('details').querySelector('textarea').value.trim();
+    if (!text || text === R.comments.find((k) => k.id === commentId)?.text) return toast('Change the pin text first.', true);
+    t.disabled = true;
+    try { await act('edit_comment', { commentId, text }); }
+    finally { t.disabled = false; }
+    return;
+  }
+  if (t.dataset.dispatch) {
+    t.disabled = true;
+    const commentId = t.dataset.dispatch;
+    await act('dispatch_comment', { commentId, seenText: R.comments.find((k) => k.id === commentId)?.text });
+    return;
+  }
   switch (t.id) {
     case 'sendRequest': {
       const text = $('#requestText').value.trim();

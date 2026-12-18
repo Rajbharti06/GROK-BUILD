@@ -36,6 +36,10 @@ Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view
 
 ![The lead compares Café Flora’s Sunday hours in v1 and v2](docs/images/compare.png)
 
+**Try a color change.** Pin the café banner and write `Make it look different and green`. The lead selects **Send to agents** once. The Planner chooses a theme, and the server applies the [approved styles](room/src/theme.mjs). Argus checks the color and reruns the existing checks. Earlier versions and their approvals stay intact. Other hero choices are blue, rose, amber, plum and classic.
+
+If the Planner needs more detail or cannot support a pin, the reason stays on that pin. Either person can select **Revise pin** and **Save revision**. The lead can then review the new wording and send it.
+
 **Try a blocked change.** In the offline demo, request `Open Monday from 07:00 to 15:00` and approve the plan. The protected weekday check fails. The previous page and its passing checks stay intact.
 
 ## How the agents work
@@ -60,7 +64,7 @@ Restart the room server. The header shows the selected mode. **Activity** record
 
 ## Scope and trust
 
-- **Offline** supports Sunday hours and a reservation link. Unsupported changes go to a human. The sandboxed preview takes no bookings.
+- **Offline** supports Sunday hours, a reservation link and hero themes. Unsupported changes go to a human. The sandboxed preview takes no bookings.
 - **Usage** · Live calls send relevant requests and page content to the configured provider and can consume credits. The per-run and daily spending checks are local estimates. They do not enforce a provider billing cap.
 - **Local use** · Roles have no authentication. Keep the server on loopback with sample data. The room persists in `data/cafe/`. **Reset demo** replaces the shared project. Set `ROOM_DATA_DIR` to a separate directory for an independent demo.
 

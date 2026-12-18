@@ -305,7 +305,8 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
             <p>{active.text}</p>
             <small>
               {active.status === 'resolved' ? `resolved in v${active.resolvedIn} ✓`
-                : active.status === 'dispatched' ? 'sent to agents' : 'open'}
+                : active.status === 'dispatched' ? 'sent to agents'
+                : active.needsHuman ? `Revise ${active.id} in Pins to continue.` : 'open'}
             </small>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, ListChecks, LoaderCircle, MapPin, MessageSquare, RotateCw, Send } from 'lucide-react'
-import { checkLabel, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
+import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, ListChecks, LoaderCircle, MapPin, MessageSquare, Pencil, RotateCw, Send } from 'lucide-react'
+import { checkLabel, heroThemes, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
 import './review.css'
 
 type Controls = {
@@ -197,8 +197,52 @@ function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'o
       {approval && <p className="signed" role="status"><CircleCheck size={16} /> Approved by {approval.by} · v{version.n}</p>}
       {version.source === 'offline template' && room.model !== 'offline template' &&
         <p className="hint">v{version.n} used the offline template. See Activity for details.</p>}
+      {version.source === 'theme renderer' && <p className="hint">The theme renderer applied the selected hero colors.</p>}
       {version.parent !== null && <p className="hint">Approval records a decision. It never publishes the site.</p>}
     </section>
+  )
+}
+
+function PinRevision({ pin, busy, onAction }: Controls & { pin: Comment }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState(pin.text)
+  const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
+  const unchanged = !text.trim() || normalize(text) === normalize(pin.text)
+
+  function cancel() {
+    setText(pin.text)
+    setEditing(false)
+  }
+
+  return (
+    <>
+      <div className="pin-reason" role="status">
+        <p>{pin.needsHuman}</p>
+        <strong>Revise this pin before sending it again.</strong>
+      </div>
+      {editing ? (
+        <form className="pin-revision" onSubmit={async (event) => {
+          event.preventDefault()
+          if (!busy && !unchanged && await onAction({ type: 'edit_comment', commentId: pin.id, text: text.trim() })) {
+            setEditing(false)
+          }
+        }}>
+          <label htmlFor={`revise-${pin.id}`}>Revise pin {pin.id}</label>
+          <textarea id={`revise-${pin.id}`} autoFocus rows={3} maxLength={400} value={text} disabled={busy}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => { if (!busy && event.key === 'Escape') cancel() }} />
+          {pin.section === 'hero' && <p className="hint">Available hero themes include {heroThemes.join(', ')}.</p>}
+          <div className="revision-actions">
+            <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
+            <button className="btn primary" disabled={busy || unchanged}>Save revision</button>
+          </div>
+        </form>
+      ) : (
+        <button className="btn" disabled={busy} onClick={() => setEditing(true)}>
+          <Pencil size={14} />Revise pin
+        </button>
+      )}
+    </>
   )
 }
 
@@ -213,16 +257,18 @@ function Pins({ room, who, onSelect, busy, onAction }: Props) {
         <article className="feedback-item" key={pin.id}>
           <button className="locate" onClick={() => onSelect(pin.version, { ...pin })}>
             <span className="pin-meta">
-              <strong>{pin.by}</strong> · v{pin.version} · {pin.row || pin.section}
+              <strong>{pin.id} · {pin.by}</strong> · v{pin.version} · {pin.row || pin.section}
               <span className={pin.status}>{pin.status === 'resolved' ? `resolved in v${pin.resolvedIn} ✓`
-                : pin.status === 'dispatched' ? 'sent to agents' : 'open'}</span>
+                : pin.status === 'dispatched' ? 'sent to agents' : pin.needsHuman ? 'needs revision' : 'open'}</span>
             </span>
             <span>{pin.text}</span>
           </button>
-          {who === 'lead' && pin.status === 'open' && <button className="btn primary" disabled={busy}
-            onClick={() => onAction({ type: 'dispatch_comment', commentId: pin.id })}>
-            <Send size={14} />Send to agents
-          </button>}
+          {pin.status === 'open' && (pin.needsHuman
+            ? <PinRevision key={pin.text} pin={pin} busy={busy} onAction={onAction} />
+            : who === 'lead' && <button className="btn primary" disabled={busy}
+                onClick={() => onAction({ type: 'dispatch_comment', commentId: pin.id, seenText: pin.text })}>
+                <Send size={14} />Send to agents
+              </button>)}
         </article>
       ))}
     </section>
@@ -233,11 +279,12 @@ export function ReviewPanel(props: Props) {
   const { room, who, onAction, busy } = props
   const blocked = busy || room.building
   const open = room.comments.some((pin) => pin.status !== 'resolved')
-  const reply = !room.building && !room.plan ? room.plannerReply : null
+  const pinReply = room.plannerReply?.forComment && room.plannerReply.kind === 'clarify'
+  const reply = !room.building && !room.plan && !pinReply ? room.plannerReply : null
   // An entirely out-of-scope request returns a null plan and the reason in the feed.
   const planner = !room.plan && [...room.activity].reverse().find((e) => e.agent === 'Planner')
   const warning = room.plan?.outOfScope ? `Needs a human: ${room.plan.outOfScope}`
-    : planner && planner.text.startsWith('Needs a human:') ? planner.text
+    : planner && !planner.forComment && planner.text.startsWith('Needs a human:') ? planner.text
     : !room.plan && room.activity.at(-1)?.text.startsWith('Planner error:')
       ? 'The planner couldn’t prepare a plan. Send the request again or check Activity.' : null
   return (

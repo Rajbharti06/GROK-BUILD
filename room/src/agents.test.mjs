@@ -10,6 +10,7 @@ import { defaultPlan, plan } from './agents/planner.mjs';
 import { Budget } from './budget.mjs';
 import { baseChecks } from './checks.mjs';
 import { getSection } from './html.mjs';
+import { HERO_THEMES, heroTheme, setHeroTheme } from './theme.mjs';
 import { AgentError, agentSource, isMock, modelName } from './llm.mjs';
 
 // node --test isolates this file in its own process. No real credentials, network or room data.
@@ -23,6 +24,8 @@ const message = 'Open Sundays from 09:00 to 14:00 and add a Reserve a table butt
 const request = { html: seed, message, ledger: baseChecks() };
 const hours = { section: 'hours', expectation: { kind: 'text_in_section', row: 'Sunday', value: '9:00 - 14:00' } };
 const booking = { section: 'hero', expectation: { kind: 'link_target_exists', label: 'Reserve a table', href: '#booking' } };
+const green = { section: 'hero', expectation: { kind: 'section_theme', theme: 'green' } };
+const heroPin = { ...request, message: 'make it look different and green', section: 'hero' };
 const hero = getSection(seed, 'hero') + '<a href="#booking">Reserve a table</a>';
 const sunday = (value) => getSection(seed, 'hours').replace('Closed', value);
 
@@ -152,6 +155,84 @@ test('a live greeting, question or incomplete request gets a clarification witho
   assert.equal(calls.length, examples.length);
   assert.match(calls[0].messages[0].content, /"clarification"/);
   assert.match(calls[0].messages[1].content, /\nhi\n/);
+});
+
+test('hero pins can select an approved theme offline without changing any page content', async () => {
+  const proposal = await plan(heroPin);
+  assert.equal(proposal.outOfScope, null);
+  assert.equal(proposal.tasks.length, 1);
+  assert.deepEqual(proposal.tasks[0].expectation, green.expectation);
+  let html = seed;
+  for (const theme of HERO_THEMES) {
+    const tasks = defaultPlan('Make the banner ' + theme, html);
+    assert.equal(tasks.length, 1);
+    html = templateBuild(html, checksFor(tasks));
+    assert.equal(heroTheme(html), theme);
+    assert.equal(getSection(html, 'hero'), getSection(seed, 'hero'));
+  }
+  assert.equal(html, seed);
+  for (const message of ['Make the table green', 'Make the hero neon', 'Make it blue and green', 'Make the button green']) {
+    assert.equal((await plan({ ...heroPin, message })).tasks.length, 0, message);
+  }
+  assert.equal((await plan({ ...heroPin, section: 'menu' })).tasks.length, 0);
+  const mixed = await plan({ ...heroPin, message: heroPin.message + ' and add a Reserve a table button' });
+  assert.equal(mixed.outOfScope, null);
+  const result = templateBuild(seed, checksFor(mixed.tasks));
+  assert.equal(heroTheme(result), 'green');
+  assert.equal(getSection(result, 'hero'), hero);
+});
+
+test('Grok plans the pinned hero color once and a named renderer handles both build and repair', async (t) => {
+  const calls = fakeGrok(t, { tasks: [green] });
+  const { tasks, source } = await plan(heroPin);
+  assert.equal(source, 'grok');
+  assert.match(calls[0].messages[1].content, /Pinned section: hero/);
+  assert.match(calls[0].messages[1].content, /Current hero theme: classic/);
+  assert.deepEqual(tasks[0].expectation, green.expectation);
+  const checks = checksFor(tasks);
+  const ledger = [...baseChecks(), ...checks];
+  const result = await build({ html: seed, tasks, checks });
+  assert.equal(result.source, 'theme renderer');
+  assert.equal(result.html, setHeroTheme(seed, 'green'));
+  assert.deepEqual(result.touched, ['hero']);
+  const { failed } = review({ ledger, html: seed, parentHtml: seed });
+  assert.ok(failed.some((f) => f.id === 'C0'));
+  const repaired = await fix({ html: seed, parentHtml: seed, failed, ledger });
+  assert.equal(repaired.source, 'theme renderer');
+  assert.equal(review({ ledger, html: repaired.html, parentHtml: seed }).passed, true);
+  assert.equal(calls.length, 1);
+});
+
+test('mixed edits and repairs use Grok for content only and preserve the approved palette', async (t) => {
+  const calls = fakeGrok(t,
+    { tasks: [green, hours] },
+    { sections: { hours: sunday('09:00–13:00'), hero: 'unapproved' } },
+    { sections: { hours: sunday('09:00–14:00'), hero: 'unapproved' } },
+    { sections: { hero } },
+  );
+  const { tasks } = await plan({ ...heroPin, message: 'Make the hero green and open Sundays from 09:00 to 14:00' });
+  const checks = checksFor(tasks);
+  const ledger = [...baseChecks(), ...checks];
+  const result = await build({ html: seed, tasks, checks });
+  assert.equal(result.source, 'grok');
+  assert.equal(heroTheme(result.html), 'green');
+  assert.equal(getSection(result.html, 'hero'), getSection(seed, 'hero'));
+  assert.deepEqual(result.touched.sort(), ['hero', 'hours']);
+  const damaged = setHeroTheme(result.html, 'classic');
+  const { failed } = review({ ledger, html: damaged, parentHtml: seed });
+  const repair = await fix({ html: damaged, parentHtml: seed, failed, ledger });
+  assert.equal(repair.source, 'grok');
+  assert.equal(review({ ledger, html: repair.html, parentHtml: seed }).passed, true);
+  for (const call of calls.slice(1)) assert.doesNotMatch(call.messages[1].content, /section_theme/);
+  const next = await build({ html: repair.html, tasks: [booking], checks: checksFor([booking]) });
+  assert.equal(heroTheme(next.html), 'green');
+  assert.equal(getSection(next.html, 'hero'), hero);
+});
+
+test('unsupported, conflicting or misplaced theme tokens cannot reach the renderer', async (t) => {
+  fakeGrok(t, { tasks: [{ ...green, expectation: { kind: 'section_theme', theme: 'url(https://outside.invalid)' } }] },
+    { tasks: [green, green] }, { tasks: [{ ...green, section: 'hours' }] });
+  for (let i = 0; i < 3; i++) await assert.rejects(plan(heroPin), AgentError);
 });
 
 test('empty plans and stray example tasks ask for detail under the system label', async (t) => {

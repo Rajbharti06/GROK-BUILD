@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CircleFadingArrowUp,
-  Clock3, History, UserRound, Wrench,
+  Clock3, History, MapPin, UserRound, Wrench,
 } from 'lucide-react'
 import Bot from './Bot'
-import type { Activity as Event, Room, Version } from './api'
+import type { Activity as Event, Comment, Room, Version } from './api'
 import './board.css'
 
 const agents = [
@@ -29,12 +29,16 @@ export function Agents({ room }: { room: Room }) {
       <h2>Agents</h2>
       {agents.map(({ role, name }) => {
         const last = recent.find((entry) => entry.agent === role)
+        const pin = last?.forComment && room.comments.find((item) => item.id === last.forComment)
+        const summary = pin && pin.status === 'open'
+          ? `${pin.id} · ${pin.needsHuman ? 'Needs revision' : 'Ready for lead review'}`
+          : last?.text
         return (
           <div className="agent-summary" key={role}>
             <span className="agent-icon"><Portrait actor={role} /></span>
             <div>
               <strong>{name}{name !== role && <span> · {role}</span>}</strong>
-              <p title={last?.text}>{last?.text ?? 'No activity yet'}</p>
+              <p title={summary}>{summary ?? 'No activity yet'}</p>
             </div>
           </div>
         )
@@ -50,8 +54,9 @@ const lanes = [
   { name: 'Done', icon: CircleCheck, empty: 'No approved versions' },
 ]
 
-export function Board({ room, onSelect }: { room: Room; onSelect: (n: number) => void }) {
+export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pin?: Comment) => void }) {
   const approved = new Map(room.approvals.map((a) => [a.version, a.by]))
+  const openPins = room.comments.filter((pin) => pin.status === 'open')
   const tasks = !room.building && room.plan?.status === 'proposed' ? room.plan.tasks : []
   // A client may add another pin while agents are working.
   const latest = room.building
@@ -73,12 +78,24 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number) =>
   }
 
   const cards: ReactNode[][] = [
-    tasks.map((task) => (
-      <article className="board-card" key={task.id}>
-        <small>{task.id} <span className="card-tag" data-section={task.section}>#{task.section}</span></small>
-        <h3>{task.text}</h3>
-      </article>
-    )),
+    [
+      ...openPins.map((pin) => (
+        <button type="button" className="board-card" key={pin.id} onClick={() => onSelect(pin.version, pin)}>
+          <span className="card-title">{pin.id} · {pin.row || pin.section} · v{pin.version} <ArrowUpRight size={16} /></span>
+          <span>{pin.text}</span>
+          <small className={pin.needsHuman ? 'card-revision' : ''}>
+            <MapPin size={14} />{pin.needsHuman ? 'Needs revision' : 'Ready for lead review'}
+          </small>
+          {pin.needsHuman && <span>{pin.needsHuman}</span>}
+        </button>
+      )),
+      ...tasks.map((task) => (
+        <article className="board-card" key={task.id}>
+          <small>{task.id} <span className="card-tag" data-section={task.section}>#{task.section}</span></small>
+          <h3>{task.text}</h3>
+        </article>
+      )),
+    ],
     room.building ? [
       <article className="board-card" key="building">
         <small>{latest && <Portrait actor={latest.agent} />}{latest?.agent ?? 'Agents'}</small>

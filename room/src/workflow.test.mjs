@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { heroTheme } from './theme.mjs';
 import { getSection } from './html.mjs';
 import { Room } from './room.mjs';
 
@@ -157,6 +158,65 @@ test('unsupported and mixed-scope pins reopen without a partial build or a stale
   assert.ok(room.state.comments.every((pin) => pin.status === 'open'));
 });
 
+test('one dispatch resolves a green hero pin on an approved page and keeps the original sign-off', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  await act(room, { type: 'approve_version', version: 1 });
+  const original = room.html(1);
+  const text = 'make it look different and green';
+  await act(room, { type: 'comment', version: 1, section: 'hero', text });
+  await act(room, { type: 'dispatch_comment', commentId: 'K1', seenText: text });
+  const s = room.state;
+  assert.equal(s.current, 2);
+  assert.equal(s.plan.status, 'built');
+  assert.equal(s.comments[0].status, 'resolved');
+  assert.equal(s.comments[0].resolvedIn, 2);
+  assert.equal(s.waitingOn, 'client');
+  assert.deepEqual(s.approvals.map((a) => a.version), [1]);
+  assert.equal(room.html(1), original);
+  assert.equal(heroTheme(room.html(2)), 'green');
+  for (const id of ['hero', 'hours', 'booking']) assert.equal(getSection(room.html(2), id), getSection(original, id));
+  assert.deepEqual(Object.values(s.versions[2].checks), Array(5).fill('pass'));
+  await assert.rejects(act(room, { type: 'dispatch_comment', commentId: 'K1' }), { status: 400 });
+  const green = s.checks.find((c) => c.kind === 'section_theme');
+  await act(room, { type: 'comment', version: 2, section: 'hero', text: 'Make it blue' });
+  await act(room, { type: 'dispatch_comment', commentId: 'K2' });
+  assert.equal(s.current, 3);
+  assert.equal(heroTheme(room.html(3)), 'blue');
+  const active = s.checks.filter((c) => !c.supersededBy && c.kind === 'section_theme');
+  assert.equal(active.length, 1);
+  assert.equal(active[0].supersedes, green.id);
+  assert.deepEqual(active[0].change, { from: 'green', to: 'blue' });
+  await build(room, 'Open Sundays from 09:00 to 16:00');
+  assert.equal(heroTheme(room.html(4)), 'blue');
+});
+
+test('unsupported pins keep their reason after reload and require a revision before a new dispatch', async (t) => {
+  const first = fresh(t);
+  const text = 'Make the headline bigger';
+  const send = { type: 'dispatch_comment', commentId: 'K1' };
+  const edit = { type: 'edit_comment', commentId: 'K1' };
+  await act(first, { type: 'comment', version: 0, section: 'hero', text });
+  await act(first, send);
+  const room = new Room('cafe', join(first.dir, '..'));
+  const pin = room.state.comments[0];
+  assert.ok(pin.needsHuman);
+  assert.equal(pin.status, 'open');
+  const before = room.snapshot();
+  await assert.rejects(act(room, send), conflict);
+  await assert.rejects(act(room, { ...edit, text }), { status: 400 });
+  assert.deepEqual(room.snapshot(), before);
+  await act(room, { ...edit, text: 'Make it green' });
+  assert.equal(pin.needsHuman, undefined);
+  assert.equal(pin.section, 'hero');
+  await assert.rejects(act(room, { ...send, seenText: text }), conflict);
+  await act(room, { ...send, seenText: pin.text });
+  assert.equal(room.state.comments.length, 1);
+  assert.equal(pin.resolvedIn, 1);
+  assert.equal(heroTheme(room.html(1)), 'green');
+  await assert.rejects(act(room, { ...edit, text: 'Another change' }), conflict);
+});
+
 test('a concurrent comment stays open without interrupting the agents or taking over a dispatch', async (t) => {
   const room = fresh(t);
   await act(room, { type: 'comment', version: 0, row: 'Sunday', text: 'Open from 09:00 to 16:00' });
@@ -210,6 +270,32 @@ function provider(t, responses) {
 }
 
 const sundayTask = { section: 'hours', expectation: { kind: 'text_in_section', row: 'Sunday', value: '09:00–14:00' } };
+
+test('a transient outage permits retry, while a question stays with its pin until a revision', async (t) => {
+  const clarification = 'Which color would you like on the banner?';
+  const calls = provider(t, [null, { tasks: [], clarification }, {
+    tasks: [{ section: 'hero', expectation: { kind: 'section_theme', theme: 'green' } }],
+  }]);
+  const room = fresh(t);
+  const send = { type: 'dispatch_comment', commentId: 'K1' };
+  await act(room, { type: 'comment', version: 0, section: 'hero', text: 'Change this' });
+  await act(room, send);
+  const pin = room.state.comments[0];
+  assert.equal(pin.needsHuman, undefined);
+  assert.equal(room.state.plannerReply.kind, 'error');
+  await act(room, send);
+  assert.equal(pin.needsHuman, clarification);
+  assert.equal(room.state.plannerReply.forComment, pin.id);
+  await assert.rejects(act(room, send), conflict);
+  await assert.rejects(act(room, { type: 'edit_comment', commentId: pin.id, text: ' Change   THIS ' }), { status: 400 });
+  assert.equal(calls.mock.callCount(), 2);
+  await act(room, { type: 'edit_comment', commentId: pin.id, by: room.state.leadName, text: 'Make it green' });
+  assert.equal(room.state.plannerReply, null);
+  await act(room, send);
+  assert.equal(calls.mock.callCount(), 3);
+  assert.equal(pin.resolvedIn, 1);
+  assert.equal(room.state.versions[1].source, 'theme renderer');
+});
 
 test('a live greeting keeps the client in control and the next request clears the reply', async (t) => {
   const text = 'Hi! Which hours would you like to change?';

@@ -29,7 +29,7 @@ The [browser test](../frontend/tests/sharing.mjs) delays a third browser’s v1 
 
 ## Later integration and verification
 
-The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **36 tests**. The isolated smoke test also passed with the offline template.
+The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **44 tests**, including the signed-off page, hero theme, pin revision and retry cases. The isolated smoke test also passed with the offline template.
 
 To reproduce from the repository root, follow the [build instructions](../README.md#run-it-locally) and run these commands with Google Chrome installed.
 
@@ -50,6 +50,7 @@ On 18 December we ran the full café flow with **Auto** through the SDK. Both th
 | Step | Observed result |
 | --- | --- |
 | First build | Sunday changed from closed to 09:00–14:00, with a working reservation link. Four checks passed. |
+| Banner pin | In a separate live run, Grok Build interpreted a green color request on the hero. The local theme renderer applied the palette. Argus passed all five checks and the earlier sign-off stayed on v1. |
 | Pinned correction | Sunday changed to 09:00–16:00. C3 replaced C1. The booking link, protected content and markup checks stayed green. |
 | Late approval | The server rejected v1 with HTTP 409, returned v2 and left approvals empty. The client then approved v2. |
 | Separate repair exercise | [A test fixture](../room/scripts/repair.mjs) deliberately used 13:00 instead of 16:00. The live Fixer corrected it in one attempt. The booking banner stayed byte-for-byte identical. All four checks then passed. |
