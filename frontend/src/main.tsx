@@ -12,7 +12,7 @@ import { Modal } from './ui'
 import { DemoGuide } from './DemoGuide'
 import './styles.css'
 
-const icon = import.meta.env.BASE_URL + 'favicon.svg'
+const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href ?? '/favicon.svg'
 const tabs = { Preview: Monitor, 'Project board': Columns3, Activity: History }
 type Tab = keyof typeof tabs
 const waiting = {
