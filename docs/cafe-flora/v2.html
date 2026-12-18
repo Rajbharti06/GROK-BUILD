@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Café Flora</title>
+<style>
+  :root { --forest: #24331f; --cream: #f6f1e4; --sage: #e9e6d6; --line: #d9d3bf; --gold: #c9a45c; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font: 17px/1.6 'DM Sans', system-ui, sans-serif; color: var(--forest); background: var(--cream); }
+  h1, h2 { font-family: 'Playfair Display', Georgia, serif; font-weight: 500; letter-spacing: -0.01em; }
+  h1 { font-size: clamp(44px, 7vw, 76px); margin: 0 0 10px; }
+  h2 { font-size: clamp(28px, 3.4vw, 40px); margin: 0 0 18px; }
+  section { padding: 64px 8vw; }
+  /* Photos live here, outside the sections the agents may edit. */
+  #hero { min-height: 460px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    color: var(--cream);
+    background: linear-gradient(90deg, rgba(13,17,10,.35), rgba(17,12,4,.45) 50%, rgba(16,12,5,.3)),
+      url('../../frontend/public/images/flora-interior.webp') center 53% / cover, #3b4a33; }
+  #hero p { font-size: 20px; margin: 0 0 26px; opacity: .95; }
+  #hero a, #hero button { display: inline-block; background: var(--cream); color: var(--forest); text-decoration: none; border: 0;
+    font: 600 16px/1 'DM Sans', system-ui, sans-serif; padding: 15px 26px; border-radius: 999px; margin: 4px; }
+  #hours { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6vw; align-items: center;
+    background: linear-gradient(var(--cream), var(--cream)) left / 50% 100% no-repeat,
+      url('../../frontend/public/images/flora-coffee.webp') right center / 50% auto no-repeat, var(--cream); min-height: 420px; }
+  #hours > * { grid-column: 1; }
+  #hours table { border-collapse: collapse; width: 100%; max-width: 420px; }
+  #hours th, #hours td { text-align: left; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  #hours td { text-align: right; font-variant-numeric: tabular-nums; }
+  #hours th { font-weight: 500; }
+  #menu { background: var(--sage); }
+  #menu ul { list-style: none; padding: 0; margin: 0; max-width: 520px; }
+  #menu li { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px dotted #bdb69c; }
+  #story { text-align: center; max-width: 760px; margin: 0 auto; }
+  #booking { background: var(--forest); color: var(--cream); }
+  #booking p { margin: 0 0 8px; opacity: .9; }
+  footer { padding: 26px 8vw; font-size: 14px; opacity: .7; }
+  @media (max-width: 720px) {
+    #hours { grid-template-columns: 1fr; background: var(--cream); }
+  }
+</style>
+<style id="dispatch-hero-theme">
+  #hero {
+    align-items: flex-start; text-align: left; color: #fffdf6;
+    background: linear-gradient(100deg, #022e22fa, #064e3be8 45%, #064e3b38 100%),
+      url('../../frontend/public/images/flora-interior.webp') center 53% / cover, #064e3b;
+  }
+  #hero h1 { font-size: clamp(46px, 8vw, 88px); line-height: 1.06; letter-spacing: -.035em; margin-bottom: 20px; }
+  #hero h1::before { content: ""; display: block; width: 56px; height: 3px; margin-bottom: 28px; background: #b9f4b2; }
+  #hero p { max-width: 32ch; line-height: 1.45; }
+  #hero a, #hero button { margin: 4px 8px 4px 0; background: #b9f4b2; color: #022e22; }
+  #hero a:hover, #hero button:hover { background: white; }
+  @media (max-width: 560px) {
+    #hero { background-image: linear-gradient(30deg, #022e22fa, #064e3bce 68%, #064e3b65), url('../../frontend/public/images/flora-interior.webp'); }
+    #hero p { font-size: 18px; }
+  }
+</style>
+</head>
+<body>
+<main>
+<section id="hero"><h1>Café Flora</h1><p>Specialty coffee, fresh pastries &amp; slow mornings.</p><a href="#booking">Reserve a table</a></section>
+<section id="hours"><h2>Opening hours</h2><table><tr><th>Monday</th><td>07:30–18:00</td></tr><tr><th>Tuesday</th><td>07:30–18:00</td></tr><tr><th>Wednesday</th><td>07:30–18:00</td></tr><tr><th>Thursday</th><td>07:30–18:00</td></tr><tr><th>Friday</th><td>07:30–18:00</td></tr><tr><th>Saturday</th><td>08:00–17:00</td></tr><tr><th>Sunday</th><td>09:00–14:00</td></tr></table><p>Kirchengasse 12, 1070 Vienna</p></section>
+<section id="menu"><h2>Our menu</h2><ul><li><span>Espresso</span><span>€3.20</span></li><li><span>Flat white</span><span>€4.50</span></li><li><span>Wiener Melange</span><span>€4.40</span></li><li><span>Butter croissant</span><span>€3.40</span></li><li><span>Almond croissant</span><span>€4.80</span></li><li><span>Apple strudel</span><span>€5.50</span></li></ul></section>
+<section id="story"><h2>Our story</h2><p>We opened Flora in Vienna’s seventh district with a small oven, a second-hand espresso machine and a love of long breakfasts. We still bake each morning and brew every cup to order.</p></section>
+<section id="booking"><h2>Reserve a table</h2><p>For reservations, tell us the date, time and size of your party.</p><p>hello@cafeflora.example</p></section>
+</main>
+<footer>Café Flora · Kirchengasse 12, 1070 Vienna · a fictional café for the Dispatch demo</footer>
+</body>
+</html>

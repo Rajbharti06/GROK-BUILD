@@ -8,7 +8,7 @@ Café Flora’s owner pins a later closing time on the Sunday row. The lead send
 
 Built for Imploa’s **Beyond the Terminal** challenge at Grok Build Hackathon Vienna, 18 December 2026.
 
-**[Download the 1:56 demo](https://raw.githubusercontent.com/Rajbharti06/GROK-BUILD/main/docs/Dispatch-demo.mp4)** · [Captions](docs/Dispatch-demo.vtt) · [Live agent evidence](docs/grok-build.md#live-grok-build-agents)
+**[Download the 1:56 demo](https://raw.githubusercontent.com/Rajbharti06/GROK-BUILD/main/docs/Dispatch-demo.mp4)** · [Captions](docs/Dispatch-demo.vtt) · [Six café builds](docs/cafe-flora/README.md) · [Live agent evidence](docs/grok-build.md#live-grok-build-agents)
 
 The video uses browser captures from a live Grok Build run, edited for time with synthetic narration. At 1:31, a third browser tries to approve the outdated page. The opening statistic comes from the [2025 Stack Overflow Developer Survey](https://survey.stackoverflow.co/2025/ai).
 
