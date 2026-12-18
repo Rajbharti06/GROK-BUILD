@@ -15,6 +15,10 @@ const mime = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg',
 }
 const errors = []
+// Chromium can cancel in-flight copies of the same logo or background on
+// navigation. Verify that every such URL also finished successfully.
+const canceledImages = new Set()
+const loadedImages = new Set()
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://' + host).pathname)
@@ -40,7 +44,18 @@ async function session(options) {
   const context = await browser.newContext({ ...options, serviceWorkers: 'block' })
   context.setDefaultTimeout(10000)
   context.on('page', (page) => page.on('pageerror', (err) => errors.push(err.message)))
-  context.on('requestfailed', (req) => errors.push(req.failure().errorText + ' ' + req.url()))
+  context.on('response', response => {
+    if (response.status() >= 400) errors.push(response.status() + ' ' + response.url())
+  })
+  context.on('requestfinished', request => {
+    if (request.resourceType() === 'image') loadedImages.add(request.url())
+  })
+  context.on('requestfailed', request => {
+    const message = request.failure().errorText
+    if (message === 'net::ERR_ABORTED' && request.resourceType() === 'image' && request.url().startsWith(site)) {
+      canceledImages.add(request.url())
+    } else errors.push(message + ' ' + request.url())
+  })
   await context.routeWebSocket(/.*/, (socket) => {
     errors.push('WebSocket ' + socket.url())
     return socket.close()
@@ -57,8 +72,20 @@ async function session(options) {
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const guide = (page, name) => button(page.locator('.demo-guide'), name)
 const frame = (page, n) => page.frameLocator('iframe[title="v' + n + '"]')
-const sunday = (page, n, hours) => frame(page, n).getByRole('row', { name: /Sunday/ })
-  .getByText(hours, { exact: true }).waitFor()
+async function sunday(page, n, hours) {
+  await frame(page, n).getByRole('row', { name: /Sunday/ }).getByText(hours, { exact: true }).waitFor()
+  await page.waitForFunction(version => {
+    const iframe = document.querySelector('iframe[title="v' + version + '"]')
+    return iframe?.contentDocument?.readyState === 'complete' && iframe.clientHeight > 450
+  }, n)
+  // Seeing a table row alone doesn't prove the relative image paths work.
+  await frame(page, n).locator('#hero').evaluate(async hero => {
+    const image = new Image()
+    image.src = getComputedStyle(hero).backgroundImage.match(/url\("([^"]+)"\)/)[1]
+    await image.decode()
+    if (!image.naturalWidth) throw new Error('Empty banner')
+  })
+}
 
 async function switchTo(page, role) {
   await guide(page, 'Switch to ' + role).click()
@@ -105,6 +132,7 @@ try {
   await page.goto(site)
   await sunday(page, 0, 'Closed')
   await page.locator('.project .role').filter({ hasText: /Client/ }).waitFor()
+  await page.locator('.brand img').evaluate(logo => logo.decode())
   const [lead] = await Promise.all([
     context.waitForEvent('page'),
     page.getByRole('link', { name: 'Open lead view' }).click(),
@@ -142,6 +170,7 @@ try {
   await done(page)
   await page.reload()
   await done(page)
+  await page.locator('.brand img').evaluate(logo => logo.decode())
 
   // Another visitor starts at v0, even while the first visitor has a signed-off v2.
   const phone = await session({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
@@ -155,10 +184,12 @@ try {
   await button(mobile, 'Approve & build').tap()
   await sunday(mobile, 1, '09:00–14:00')
   await done(page)
+  await mobile.locator('.brand img').evaluate(logo => logo.decode())
   await phone.close()
 
   // Attachments should survive role changes, cross-tab review, and full reloads.
   await button(page, 'Preview').click()
+  await sunday(page, 2, '09:00–16:00')
   const png = await page.evaluate(() => {
     const canvas = Object.assign(document.createElement('canvas'), { width: 160, height: 90 })
     canvas.getContext('2d').fillRect(0, 0, 160, 90)
@@ -175,10 +206,13 @@ try {
   await guide(page, 'Start over').click()
   await button(page.getByRole('dialog'), 'Reset demo').click()
   await sunday(lead, 0, 'Closed')
+  await sunday(page, 0, 'Closed')
+  await page.locator('.brand img').evaluate(logo => logo.decode())
   await page.reload()
   await sunday(page, 0, 'Closed')
   assert.equal(await page.getByLabel('Preview version').locator('option').count(), 1)
   await guide(page, 'Send example').waitFor()
+  for (const url of canceledImages) assert.ok(loadedImages.has(url), 'Image never finished loading: ' + url)
   assert.deepEqual(errors, [])
   console.log('Passed static Pages subpath, guided sign-off, synced tabs, comparison, board reload, phone isolation, banners and reset.')
 } catch (error) {
