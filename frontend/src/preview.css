@@ -211,6 +211,9 @@
 .pv-marker.resolved {
   background: #188154;
 }
+.pv-marker.closed {
+  background: #7a7d85;
+}
 .pv-marker.dispatched {
   background: #5d5dcd;
 }

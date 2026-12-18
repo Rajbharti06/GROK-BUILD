@@ -35,14 +35,14 @@ function nextStep(room: Room, tab: string): Step {
   }
   if (plan?.status === 'failed' || room.lastFailure) return {
     number: current ? 4 : 2, role: 'lead', message: 'The build stopped. Review the issue before retrying.',
-    label: 'Review issue', target: '.plan .warning + .btn',
+    label: 'Review issue', target: '.plan .warning + .plan-actions .btn',
   }
   if (plan?.status === 'proposed') return {
     number: 2, role: 'lead', message: 'As lead, review the plan and choose “Approve & build”.',
     label: 'Review plan', target: '.plan-actions .primary',
   }
   if (pin) return pin.needsHuman ? {
-    number: 4, message: `${pin.id} needs more detail. Revise the pin before sending it again.`,
+    number: 4, message: `${pin.id} needs more detail. Revise the pin or close it.`,
     label: `Find ${pin.id}`, target: `#pin-card-${pin.id} :is(textarea, .btn)`,
   } : {
     number: 4, role: 'lead', message: `As lead, choose “Send to agents” on ${pin.id}.`,

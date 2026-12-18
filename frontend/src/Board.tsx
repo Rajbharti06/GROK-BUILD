@@ -115,7 +115,7 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pi
           onClick={() => failedPin ? onSelect(failedPin.version, failedPin) : onSelect(room.current)}>
           <span className="card-title">{failed.forComment && `${failed.forComment} · `}Build blocked <ArrowUpRight size={16} /></span>
           {failedPin ? <PinDetails pin={failedPin} /> : failed.tasks.map((task) => <span key={task.id}>{task.text}</span>)}
-          <small className="card-revision"><CircleAlert size={14} />Lead can retry</small>
+          <small className="card-revision"><CircleAlert size={14} />Lead can retry or discard</small>
         </button>,
       ] : []),
       ...openPins.map((pin) => (

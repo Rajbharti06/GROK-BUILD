@@ -59,7 +59,7 @@ function Workspace({ room, online, setRoom }: {
     (pendingPins.length > 3 ? ` and ${pendingPins.length - 3} more` : '')
   const builtPin = version.forComment
   const pendingMessage = pendingPin && `v${version.n} doesn’t include ${pinIds}. ` +
-    (pendingPin.needsHuman ? `Revise ${pendingPin.id} before the next build.`
+    (pendingPin.needsHuman ? `Revise or close ${pendingPin.id} in Pins.`
       : who === 'lead' ? 'Choose “Send to agents” in Pins to start a build.' : 'The lead can start a build from Pins.')
   const results = Object.values(version.checks)
   const active = room.checks.filter((c) => !c.supersededBy)
@@ -68,7 +68,7 @@ function Workspace({ room, online, setRoom }: {
   ) && results.every((value) => value === 'pass')
   const approvalBlocked = version.n !== room.current ? 'Review the latest version to approve.'
     : room.building ? 'Wait for the agents to finish.'
-    : room.lastFailure || room.plan?.status === 'failed' ? 'The latest build failed. The lead can retry it.'
+    : room.lastFailure || room.plan?.status === 'failed' ? 'The latest build failed. The lead can retry or discard it.'
     : room.plan && (room.plan.status !== 'built' || room.plan.version !== version.n)
       ? 'The new plan must be built and checked first.'
     : pendingMessage || (!passed ? 'All checks must pass before sign-off.' : '')

@@ -198,6 +198,8 @@
 .pin-meta .open { color: #bb4214; }
 .pin-meta .dispatched { color: #5b4290; }
 .feedback-item .btn { margin: 10px 0 0 auto; min-height: 32px; font-size: 12px; }
+.pin-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.pin-actions .btn { margin-left: 0; }
 .pin-reason {
   margin-top: 9px;
   padding: 9px 11px;
