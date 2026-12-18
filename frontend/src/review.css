@@ -1,0 +1,154 @@
+.review-panel {
+  flex: none;
+  width: clamp(338px, 27.7vw, 445px);
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  scrollbar-width: thin;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.review-panel section, .request-box {
+  padding: 21px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.review-panel h2, .request-box label {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 9px;
+  line-height: 20px;
+  margin-bottom: 13px;
+  letter-spacing: -.025em;
+}
+.review-panel h2 small, .code {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: #62656e;
+  background: #f3f4f6;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex: none;
+}
+.review-panel h2 small {
+  max-width: 45%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.composer {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #d5d7de;
+  box-shadow: 0 2px 6px #23232409;
+}
+.composer:focus-within { border-color: #ef885d; box-shadow: 0 0 0 3px #f5532610; }
+.composer textarea {
+  display: block;
+  line-height: 1.55;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+}
+.composer textarea::placeholder { color: #777b86; }
+.composer .btn { margin: 8px 0 0 auto; min-height: 32px; font-size: 12px; }
+.brief p, .locate { white-space: pre-wrap; }
+.hint { color: var(--muted); font-size: 12.5px; }
+.hint strong { color: #404149; font-weight: 560; }
+.review-panel ul { margin: 0; padding: 0; list-style: none; }
+.review-panel li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.review-panel li + li { margin-top: 13px; }
+.plan-tasks li .code { margin-left: 0; }
+.plan-tasks input {
+  display: block;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid #d5d7de;
+  max-width: 100%;
+  width: 146px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .01em;
+}
+.plan-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 15px;
+}
+.plan-actions .primary { flex: 1; }
+.warning {
+  background: #fff3ea;
+  color: #923a13;
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin: 13px 0;
+}
+.review-panel > .warning { margin-inline: 20px; }
+.ledger .mark {
+  display: grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.ledger .pass { color: var(--green); }
+.ledger .fail { color: #c53720; }
+.ledger .pending { font-size: 18px; border-style: dashed; color: #93949d; }
+.ledger .superseded, .ledger .superseded .mark { color: #898c94; }
+.superseded small { display: block; font-size: 11px; }
+.ledger .hint { margin-top: 16px; font-size: 11.5px; }
+.ledger .jump { color: #bb4214; margin-bottom: 13px; font-weight: 550; }
+.ledger .signed {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  font-weight: 560;
+  color: var(--green);
+}
+.feedback-item {
+  padding: 12px;
+  border-radius: 10px;
+  background: #fafafb;
+  border: 1px solid #e6e7ea;
+}
+.feedback-item + .feedback-item { margin-top: 10px; }
+.locate { text-align: left; width: 100%; }
+.locate:hover > span:last-child, .ledger .jump:hover { text-decoration: underline; }
+.pin-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+  white-space: normal;
+}
+.pin-meta strong { color: var(--ink); font-weight: 590; }
+.pin-meta > span { margin-left: auto; font-size: 11px; font-weight: 540; }
+.pin-meta .resolved { color: var(--green); }
+.pin-meta .open { color: #bb4214; }
+.feedback-item .btn { margin: 10px 0 0 auto; min-height: 32px; font-size: 12px; }
+@media (max-width: 800px) {
+  .review-panel { width: 100%; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .review-panel section, .request-box { padding: 17px 16px; }
+  .composer textarea, .plan-tasks input { font-size: 16px; }
+}
