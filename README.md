@@ -40,6 +40,10 @@ Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view
 
 If the Planner needs more detail or cannot support a pin, the reason stays on that pin. Either person can select **Revise pin** and **Save revision**. The lead can then review the new wording and send it.
 
+**Undo a specific edit.** After a color change, rename the reservation button or change the hours. Pin the banner and ask `Bring back the previous background`. Dispatch finds the last different theme, keeps the newer text and hours, and creates a new checked version. The **View v…** button under Checks opens the source. Try `Redo the background` or `Use the background from v1` from the client request box.
+
+Memory belongs to this room. It comes from saved pages and survives a restart. Undo and redo track the hero theme, Sunday hours and existing booking, menu and hours link labels separately. Name one field at a time. Removing a link needs a human. The Planner receives up to 16 recent field changes, up to three clarification exchanges from the same pin or request and the verified restore target when available. Resetting the demo clears that history.
+
 **Try a blocked change.** In the offline demo, request `Open Monday from 07:00 to 15:00` and approve the plan. The protected weekday check fails. The previous page and its passing checks stay intact.
 
 ## How the agents work

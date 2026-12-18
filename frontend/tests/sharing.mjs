@@ -14,8 +14,19 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const sunday = (page, version) =>
   page.frameLocator('iframe[title="v' + version + '"]').getByRole('row', { name: /Sunday/ })
 const hero = (page, version) => page.frameLocator('iframe[title="v' + version + '"]').locator('#hero')
-const heroColor = (page, version) => hero(page, version).evaluate((element) => getComputedStyle(element).backgroundColor)
+const background = (page, version) => hero(page, version).evaluate((element) => {
+  const { backgroundColor, backgroundImage } = getComputedStyle(element)
+  return { backgroundColor, backgroundImage }
+})
 const pinCard = (page, text) => page.locator('.feedback-item').filter({ hasText: text })
+
+async function bookingLink(page, version) {
+  const banner = hero(page, version)
+  assert.equal(await banner.locator('a, button').count(), 1)
+  const link = banner.getByRole('link', { name: 'Reserve a table', exact: true })
+  assert.equal(await link.getAttribute('href'), '#booking')
+  return link
+}
 
 async function postPin(client, version, label, target, text) {
   await button(client, 'Add pin').tap()
@@ -72,6 +83,12 @@ try {
 
   const client = await session('client', 390, 844)
   const lead = await session('lead', 1440, 900)
+  const roomState = async () => (await client.request.get(origin + '/room/cafe')).json()
+  const versionHtml = async (n) => {
+    const response = await client.request.get(origin + '/room/cafe/v/' + n)
+    assert.equal(response.status(), 200)
+    return response.text()
+  }
   assert.equal(await button(client, 'Reset demo').count(), 0)
   assert.equal(await lead.getByLabel('Ask for a change').count(), 0)
   await client.getByLabel('Ask for a change').fill('Make the headline bigger')
@@ -160,9 +177,9 @@ try {
     if (action.type === 'dispatch_comment') sends.push(action.commentId)
   })
   const green = 'rgb(6, 78, 59)'
-  const original = await heroColor(client, 2)
-  assert.notEqual(original, green)
-  const signedPage = await (await client.request.get(origin + '/room/cafe/v/2')).text()
+  const original = await background(client, 2)
+  assert.notEqual(original.backgroundColor, green)
+  const signedPage = await versionHtml(2)
   const theme = 'make it look different and green'
   await postPin(client, 2, 'hero', hero(client, 2).locator('h1'), theme)
   await button(client, 'Pin K2 · hero').waitFor()
@@ -171,22 +188,20 @@ try {
   await client.locator('.ledger').getByText('Hero theme · green', { exact: true }).waitFor()
   assert.deepEqual(sends, ['K2'])
   assert.equal(await button(lead, 'Send to agents').count(), 0)
-  assert.equal(await heroColor(client, 3), green)
+  const themed = await background(client, 3)
+  assert.equal(themed.backgroundColor, green)
   assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 5)
-  const state = await (await client.request.get(origin + '/room/cafe')).json()
+  const state = await roomState()
   const check = state.checks.find((c) => c.from === 'comment K2' && c.kind === 'section_theme')
   assert.equal(check?.section, 'hero')
   assert.equal(check.expect.theme, 'green')
   assert.equal(state.versions[3].checks[check.id], 'pass')
-  const banner = hero(client, 3)
-  assert.equal(await banner.locator('a, button').count(), 1)
-  const booking = banner.getByRole('link', { name: 'Reserve a table', exact: true })
-  assert.equal(await booking.getAttribute('href'), '#booking')
+  const booking = await bookingLink(client, 3)
   await booking.tap()
   await client.waitForFunction(() => document.querySelector('.pv-window').scrollTop > 0)
-  assert.equal(await (await client.request.get(origin + '/room/cafe/v/2')).text(), signedPage)
+  assert.equal(await versionHtml(2), signedPage)
   await client.getByLabel('Preview version').selectOption('2')
-  assert.equal(await heroColor(client, 2), original)
+  assert.deepEqual(await background(client, 2), original)
   await button(client, 'Pin K2 · hero').tap()
   await client.locator('.pv-card').getByText('resolved in v3 ✓', { exact: true }).waitFor()
   await client.getByRole('button', { name: /Review latest version/ }).tap()
@@ -214,9 +229,54 @@ try {
   await button(pinCard(lead, revised), 'Send to agents').click()
   await pinCard(client, revised).getByText('resolved in v4 ✓', { exact: true }).waitFor()
   await sunday(client, 4).getByText('09:00–17:00').waitFor()
-  assert.equal(await heroColor(client, 4), green)
+  assert.deepEqual(await background(client, 4), themed)
   assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 5)
   assert.deepEqual(sends, ['K2', 'K3', 'K3'])
+
+  // Undo the pinned field across an unrelated hours change. The source page closes at 16:00.
+  const earlierPages = await Promise.all([0, 1, 2, 3, 4].map(versionHtml))
+  const undo = 'reverse the previous one, so make the bg like it was before'
+  await postPin(client, 4, 'hero', hero(client, 4).locator('h1'), undo)
+  await button(client, 'Pin K4 · hero').waitFor()
+  await button(pinCard(lead, undo), 'Send to agents').click()
+  await pinCard(client, undo).getByText('resolved in v5 ✓', { exact: true }).waitFor()
+  assert.deepEqual(sends, ['K2', 'K3', 'K3', 'K4'])
+  await sunday(client, 5).getByText('09:00–17:00').waitFor()
+  assert.deepEqual(await background(client, 5), original)
+  await bookingLink(client, 5)
+  const undone = await roomState()
+  assert.equal(undone.comments.find((pin) => pin.id === 'K4')?.resolvedIn, 5)
+  assert.equal(undone.versions[5].parent, 4)
+  assert.equal(undone.versions[5].forComment, 'K4')
+  const restore = undone.versions[5].restores[0]
+  assert.equal(restore.version, 2)
+  assert.equal(restore.field, 'Hero theme')
+  assert.equal(restore.mode, 'undo')
+  earlierPages.push(await versionHtml(5))
+
+  const note = client.locator('.ledger .restore-note')
+  await note.getByText('Hero theme restored from v2', { exact: true }).waitFor()
+  await button(note, 'View v2').tap()
+  await sunday(client, 2).getByText('09:00–16:00').waitFor()
+  assert.deepEqual(await background(client, 2), original)
+  await client.getByRole('button', { name: /Review latest version/ }).tap()
+  await sunday(client, 5).getByText('09:00–17:00').waitFor()
+
+  // A new brief redoes the background only, preserving the later hours and booking link.
+  await client.getByLabel('Ask for a change').fill('redo the background')
+  await button(client, 'Send request').tap()
+  await button(lead, 'Approve & build').click()
+  await sunday(client, 6).getByText('09:00–17:00').waitFor()
+  await note.getByText(/Hero theme reapplied from v\d+/).waitFor()
+  assert.deepEqual(await background(client, 6), themed)
+  await bookingLink(client, 6)
+  assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 5)
+  const redone = await roomState()
+  assert.equal(redone.versions[6].restores[0].mode, 'redo')
+  assert.deepEqual(redone.approvals.map((entry) => entry.version), [2])
+  for (const [n, html] of earlierPages.entries()) {
+    assert.equal(await versionHtml(n), html, 'Undo or redo modified v' + n)
+  }
 
   await button(lead, 'Reset demo').click()
   await button(lead.getByRole('dialog'), 'Reset demo').click()
@@ -231,7 +291,7 @@ try {
   await button(lead, 'Retry').waitFor()
   assert.equal(await client.getByLabel('Preview version').inputValue(), '0')
   assert.deepEqual(errors, [])
-  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, green hero, pin revision, reset and blocked retry.')
+  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, green hero, pin revision, undo/redo, reset and blocked retry.')
 } finally {
   await browser?.close()
   if (server?.kill()) await once(server, 'exit')

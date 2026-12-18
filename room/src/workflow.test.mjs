@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { heroTheme } from './theme.mjs';
+import { heroTheme, setHeroTheme } from './theme.mjs';
 import { getSection } from './html.mjs';
 import { Room } from './room.mjs';
 
@@ -295,6 +295,90 @@ test('a transient outage permits retry, while a question stays with its pin unti
   assert.equal(calls.mock.callCount(), 3);
   assert.equal(pin.resolvedIn, 1);
   assert.equal(room.state.versions[1].source, 'theme renderer');
+});
+
+test('pin memory survives a restart and restores only the background across a button rename', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  await build(room, 'Make the banner green');
+  const label = { section: 'hero', expectation: { kind: 'link_target_exists', href: '#booking', label: 'Reserve a cafe' } };
+  const calls = provider(t, [
+    { tasks: [label] },
+    { sections: { hero: getSection(room.html(2), 'hero').replace('Reserve a table', 'Reserve a cafe') } },
+    { clarification: 'Which change should I reverse?' }, { restore: true, tasks: [] }, { restore: true }, { restore: true },
+  ]);
+  await build(room, 'Change the booking button to Reserve a cafe');
+  await act(room, { type: 'approve_version', version: 3 });
+  const third = room.html(3);
+  const send = { type: 'dispatch_comment', commentId: 'K1' };
+  await act(room, { type: 'comment', version: 3, section: 'hero', text: 'reverse the previous one' });
+  await act(room, send);
+  assert.match(room.state.comments[0].needsHuman, /Which change/);
+  const reopened = new Room('cafe', join(room.dir, '..'));
+  await assert.rejects(act(reopened, send), conflict);
+  await act(reopened, { type: 'edit_comment', commentId: 'K1', text: 'the bg' });
+  await act(reopened, send);
+  assert.equal(reopened.state.current, 4);
+  assert.equal(reopened.state.comments[0].resolvedIn, 4);
+  const prompt = JSON.parse(calls.mock.calls[3].arguments[1].body).messages[1].content;
+  assert.match(prompt, /earlier clarification turns/);
+  assert.match(prompt, /reverse the previous one/);
+  assert.match(prompt, /verified restore candidate/);
+  assert.match(prompt, /"before":"classic","after":"green"/);
+  assert.equal(reopened.html(4), setHeroTheme(third, 'classic'));
+  assert.deepEqual(reopened.state.versions[4].restores, [{ version: 1, field: 'Hero theme', mode: 'undo' }]);
+  assert.deepEqual(reopened.state.approvals.map((a) => a.version), [3]);
+  const next = new Room('cafe', join(room.dir, '..'));
+  await build(next, 'Redo the background');
+  assert.equal(next.html(5), third);
+  assert.equal(next.state.versions[5].restores[0].version, 3);
+  assert.doesNotMatch(JSON.parse(calls.mock.calls[4].arguments[1].body).messages[1].content, /reverse the previous one/);
+  await build(next, 'Undo the booking button text');
+  assert.equal(next.html(6), next.html(2));
+  assert.equal(next.html(3), third);
+  assert.equal(calls.mock.callCount(), 6);
+});
+
+test('a client clarification belongs only to its own request and a named version restores exactly one field', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  await build(room, 'Make the hero green');
+  await build(room, 'Make the hero blue');
+  await act(room, { type: 'request', text: 'reverse the previous one' });
+  assert.equal(room.state.plannerReply.kind, 'clarify');
+  assert.equal(room.state.plan, null);
+  await build(room, 'the background');
+  assert.equal(heroTheme(room.html(4)), 'green');
+  await build(room, 'Restore the background from v1 and keep the button');
+  assert.equal(room.html(5), room.html(1));
+  assert.equal(room.state.versions[5].restores[0].mode, 'restore');
+  assert.equal(room.state.brief.turns, undefined);
+  await act(room, { type: 'request', text: 'Undo Sunday hours' });
+  await assert.rejects(act(room, { type: 'edit_plan', taskId: 'T1', value: '01:00–15:00' }), { status: 400 });
+  await act(room, { type: 'approve_plan' });
+  assert.equal(room.row(6, 'Sunday'), 'Closed');
+  await build(room, 'redo Sunday hours');
+  assert.equal(room.row(7, 'Sunday'), '09:00–14:00');
+  assert.equal(getSection(room.html(7), 'hero'), getSection(room.html(3), 'hero'));
+  await act(room, { type: 'reset' });
+  assert.deepEqual(room.memory().history, []);
+  assert.equal(room.state.brief, null);
+});
+
+test('ambiguous, nonexistent and mismatched restores cannot apply a guessed value', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  await build(room, 'Make the hero green');
+  for (const text of ['Restore the background from v80', 'Redo the background', 'Undo Monday hours', 'Undo the button and background', 'Undo the booking button']) {
+    await act(room, { type: 'request', text });
+    assert.equal(room.state.plan, null, text);
+    assert.ok(room.state.plannerReply?.text);
+  }
+  provider(t, [{ tasks: [{ section: 'hero', expectation: { kind: 'section_theme', theme: 'rose' } }] }]);
+  await act(room, { type: 'request', text: 'restore the previous background' });
+  assert.equal(room.state.plan, null);
+  assert.equal(room.state.current, 2);
+  assert.equal(heroTheme(room.html(2)), 'green');
 });
 
 test('a live greeting keeps the client in control and the next request clears the reply', async (t) => {

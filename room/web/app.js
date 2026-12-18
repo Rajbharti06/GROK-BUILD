@@ -231,7 +231,7 @@ function renderLead() {
       <div class="task">
         <div class="t">${esc(t.id)} · ${esc(t.text)}</div>
         <div class="exp">check: ${esc(t.expectation.kind)} ${t.expectation.row ? `${esc(t.expectation.row)} = ${esc(t.expectation.value)}` : `${esc(t.expectation.label || t.expectation.theme || '')} ${esc(t.expectation.href || '')}`}</div>
-        ${p.status === 'proposed' && t.expectation.kind === 'text_in_section' ? `<input data-edit="${esc(t.id)}" aria-label="${esc(t.expectation.row)} hours" value="${esc(t.expectation.value)}" title="Change the hours before approving">` : ''}
+        ${p.status === 'proposed' && !t.restore && t.expectation.kind === 'text_in_section' ? `<input data-edit="${esc(t.id)}" aria-label="${esc(t.expectation.row)} hours" value="${esc(t.expectation.value)}" title="Change the hours before approving">` : ''}
       </div>`).join('');
     if (p.status === 'proposed') {
       plan += `<label class="muted" for="reviewer">Reviewer</label><input id="reviewer" value="${esc(R.clientName)}"><button class="primary" id="approvePlan" ${R.building ? 'disabled' : ''}>Approve &amp; build</button>`;

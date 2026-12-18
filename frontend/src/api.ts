@@ -8,7 +8,8 @@ export type CheckKind = 'text_in_section' | 'link_target_exists' | 'element_exis
 export const heroThemes = ['green', 'blue', 'rose', 'amber', 'plum', 'classic'] as const
 
 export interface Expect { row?: string; value?: string; forbid?: string; href?: string; label?: string; rows?: string[]; theme?: typeof heroThemes[number] }
-export interface Task { id: string; text: string; section: 'hours' | 'hero'; label: string; expectation: Expect & { kind: CheckKind } }
+export interface Restore { version: number; field: string; mode: 'undo' | 'redo' | 'restore' }
+export interface Task { id: string; text: string; section: 'hours' | 'hero'; label: string; expectation: Expect & { kind: CheckKind }; restore?: Restore }
 export interface Check {
   id: string; from: string; label: string; kind: CheckKind; section: string; expect: Expect
   status: CheckStatus; lastRun: number | null; message?: string
@@ -16,7 +17,7 @@ export interface Check {
 }
 export interface Version {
   n: number; parent: number | null; by: string; at: string; source?: string; note?: string
-  tasks?: string[]; checks: Record<string, CheckStatus>; forComment?: string | null
+  tasks?: string[]; checks: Record<string, CheckStatus>; forComment?: string | null; restores?: Restore[]
 }
 export interface Comment {
   id: string; version: number; section: SectionId; row: string | null; text: string; by: string; at: string
@@ -93,7 +94,7 @@ export function checkLabel(c: Check): string {
   if (c.kind === 'text_in_section' && c.change) {
     const [a1, a2] = c.change.from.split('–'), [b1, b2] = c.change.to.split('–')
     if (a1 === b1) return `${c.expect.row} closing time · ${a2} → ${b2}`
-    if (a2 === b2) return `${c.expect.row} opening time · ${a1} → ${b1}`
+    if (a2 && a2 === b2) return `${c.expect.row} opening time · ${a1} → ${b1}`
     return `${c.expect.row} hours · ${c.change.from} → ${c.change.to}`
   }
   if (c.kind === 'text_in_section') return `${c.expect.row} hours · ${c.expect.value}`

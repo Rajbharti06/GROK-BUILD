@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { Budget } from './budget.mjs';
 import { redactDeep } from './redact.mjs';
 import { findInstructions } from './untrusted.mjs';
+import { readHistory } from './history.mjs';
+import { historyRequest } from './memory.mjs';
 import { baseChecks } from './checks.mjs';
 import { getSection, normalizeHours, rowText } from './html.mjs';
 import { fallbackReason, isMock, modelName } from './llm.mjs';
@@ -22,6 +24,8 @@ const configuredModel = () => isMock() ? OFFLINE : modelName();
 const versionNumber = (value) => typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)) ? Number(value) : NaN;
 // The same page can have multiple proposals and edits, even in one millisecond.
 const planTime = (previous) => new Date(Math.max(Date.now(), (Date.parse(previous) || 0) + 1)).toISOString();
+
+const withReply = (item, reply) => [...(item.turns || []), { request: item.text, reply }].slice(-3);
 
 export class HttpError extends Error {
   constructor(status, message, room) { super(message); this.status = status; this.room = room; }
@@ -42,6 +46,12 @@ export class Room {
 
   // ------------------------------------------------------------ storage
   html(n) { return readFileSync(join(this.versionsDir, `v${n}.html`), 'utf8'); }
+
+  memory(pin) {
+    const s = this.state;
+    const history = readHistory(s.versions, (n) => this.html(n));
+    return { current: s.current, history, pinVersion: pin?.version, turns: (pin || s.brief)?.turns };
+  }
 
   restore() {
     const s = this.state;
@@ -66,7 +76,18 @@ export class Room {
       this.log('System', 'Work was interrupted. The last saved version is unchanged.', 'bad');
     }
     this.reopenPins(s.plan?.status === 'failed' ? s.plan.forComment : null);
-    if (interrupted) this.save();
+    // Upgrade a still-unanswered pre-history question only when the saved
+    // versions contain its answer. Never send or approve anything at startup.
+    const reply = s.plannerReply;
+    const pin = reply?.kind === 'clarify' && !reply.usedHistory &&
+      s.comments.find((k) => k.id === reply.forComment && k.status === 'open' && k.needsHuman);
+    if (pin && historyRequest(pin.text, this.memory(pin), pin.section)?.field) {
+      pin.turns = withReply(pin, reply.text);
+      delete pin.needsHuman;
+      s.plannerReply = null;
+      this.log('System', `Version history is available for ${pin.id}. Ready for lead review.`);
+      this.save();
+    } else if (interrupted) this.save();
   }
 
   reset() {
@@ -146,7 +167,9 @@ export class Room {
         this.busyGuard();
         const text = String(action.text || '').trim().slice(0, 600);
         if (!text) throw new HttpError(400, 'Write what you want changed.');
-        s.brief = { text, by: by || s.clientName, at: new Date().toISOString() };
+        const turns = s.brief && s.plannerReply?.kind === 'clarify' && !s.plannerReply.forComment
+          ? withReply(s.brief, s.plannerReply.text) : [];
+        s.brief = { text, by: by || s.clientName, at: new Date().toISOString(), ...(turns.length ? { turns } : {}) };
         this.log('Client', text, 'info', { by: s.brief.by });
         this.flagInjection('request', text);
         this.runPlanner(text, null); // async: progress arrives over SSE
@@ -156,6 +179,7 @@ export class Room {
         this.planGuard(action);
         const t = s.plan?.tasks?.find((x) => x.id === action.taskId);
         if (!t || s.plan.status !== 'proposed') throw new HttpError(400, 'No proposed task to edit.');
+        if (t.restore) throw new HttpError(400, 'A restore uses the saved value. Request a new change to edit it.');
         if (t.expectation.kind !== 'text_in_section') throw new HttpError(400, 'Only opening hours can be edited.');
         const v = typeof action.value === 'string' && normalizeHours(action.value);
         if (!v) {
@@ -204,6 +228,7 @@ export class Room {
         const text = typeof action.text === 'string' ? action.text.trim().slice(0, 400) : '';
         const normalize = (v) => v.trim().replace(/\s+/g, ' ').toLowerCase();
         if (!text || normalize(text) === normalize(k.text)) throw new HttpError(400, 'Revise the request before saving it.');
+        k.turns = withReply(k, k.needsHuman);
         k.text = text;
         delete k.needsHuman;
         if (s.plannerReply?.forComment === k.id) s.plannerReply = null;
@@ -301,11 +326,11 @@ export class Room {
     try {
       const html = this.html(s.current);
       const pin = s.comments.find((k) => k.id === commentId);
-      const out = await plan({ message, section: pin?.section, html, ledger: s.checks, budget: this.budget });
+      const out = await plan({ message, section: pin?.section, memory: this.memory(pin), html, ledger: s.checks, budget: this.budget });
       const attribution = pin ? { source: out.source, forComment: pin.id } : { source: out.source };
       this.recordFallback(out);
       if (out.clarification && !out.tasks.length && !out.outOfScope) {
-        s.plannerReply = { kind: 'clarify', text: out.clarification, ...attribution };
+        s.plannerReply = { kind: 'clarify', text: out.clarification, ...attribution, ...(pin ? { usedHistory: true } : {}) };
         this.log('Planner', out.clarification, 'info', attribution);
       }
       if (out.outOfScope) this.log('Planner', `Needs a human: ${out.outOfScope}`, 'bad', attribution);
@@ -419,8 +444,9 @@ export class Room {
       writeFileSync(join(this.versionsDir, `v${n}.html`), candidate);
       const checks = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
       const source = s.model === OFFLINE ? OFFLINE : b.source;
+      const restores = s.plan.tasks.flatMap((t) => t.restore ? [t.restore] : []);
       s.versions.push({ n, parent: parentN, by: 'Builder', source, at: new Date().toISOString(), tasks: s.plan.tasks.map((t) => t.text), checks,
-        forComment: s.plan.forComment || null });
+        forComment: s.plan.forComment || null, ...(restores.length ? { restores } : {}) });
       s.checks = ledger;
       for (const c of s.checks) {
         const res = r.checks.find((x) => x.id === c.id);

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, ListChecks, LoaderCircle, MapPin, MessageSquare, Pencil, RotateCw, Send } from 'lucide-react'
+import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, History, ListChecks, LoaderCircle, MapPin, MessageSquare, Pencil, RotateCw, Send } from 'lucide-react'
 import { checkLabel, heroThemes, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
 import './review.css'
 
@@ -44,7 +44,7 @@ function PlannerMessage({ reply }: { reply: NonNullable<Room['plannerReply']> })
   )
 }
 
-function RequestBox({ busy, onAction, reply }: Controls & { reply: Room['plannerReply'] }) {
+function RequestBox({ busy, onAction, reply, hasHistory }: Controls & { reply: Room['plannerReply']; hasHistory: boolean }) {
   const [text, setText] = useState('')
   return (
     <form className="request-box" onSubmit={async (e) => {
@@ -53,7 +53,9 @@ function RequestBox({ busy, onAction, reply }: Controls & { reply: Room['planner
     }}>
       <label htmlFor="request"><MessageSquare size={17} /> Ask for a change</label>
       <div className="composer">
-        <textarea id="request" placeholder="Describe new hours or a reservation button…" rows={3}
+        <textarea id="request" rows={3} placeholder={hasHistory
+          ? 'Try “bring back the previous background” or “redo the background”'
+          : 'Describe new hours or a reservation button…'}
           value={text} maxLength={600} disabled={busy} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -81,7 +83,7 @@ function validHours(value: string) {
 
 function ProposedPlan({ plan, busy, onAction }: Controls & { plan: Plan }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const editable = plan.tasks.filter((task) => task.expectation.kind === 'text_in_section')
+  const editable = plan.tasks.filter((task) => !task.restore && task.expectation.kind === 'text_in_section')
   const edits = editable.filter((task) => drafts[task.id] !== undefined && drafts[task.id] !== task.expectation.value)
   const invalid = edits.some((task) => !validHours(drafts[task.id]))
 
@@ -102,7 +104,7 @@ function ProposedPlan({ plan, busy, onAction }: Controls & { plan: Plan }) {
             <span className="code">{task.id}</span>
             <div>
               {task.text}
-              {task.expectation.kind === 'text_in_section' && (
+              {!task.restore && task.expectation.kind === 'text_in_section' && (
                 <input aria-label={`${task.expectation.row} hours`} placeholder="HH:MM–HH:MM"
                   value={drafts[task.id] ?? task.expectation.value ?? ''} disabled={busy}
                   aria-invalid={drafts[task.id] !== undefined && !validHours(drafts[task.id])}
@@ -160,6 +162,26 @@ function PlanReview({ room, who, busy, onAction }: Props) {
   )
 }
 
+function RestoreNote({ version, onSelect }: Pick<Props, 'version' | 'onSelect'>) {
+  const { restores, parent } = version
+  if (!restores?.length) return null
+  const sources = [...new Set(restores.map((change) => change.version))]
+  return (
+    <div className="restore-note">
+      <History size={16} aria-hidden="true" />
+      <div>
+        {restores.map((change) => <strong key={change.field}>
+          {change.field} {change.mode === 'redo' ? 'reapplied' : 'restored'} from v{change.version}
+        </strong>)}
+        <p>Other edits{parent !== null && ` from v${parent}`} are preserved.</p>
+      </div>
+      <div>
+        {sources.map((n) => <button key={n} type="button" onClick={() => onSelect(n)}>View v{n}</button>)}
+      </div>
+    </div>
+  )
+}
+
 function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'onSelect'>) {
   const approval = room.approvals.find((a) => a.version === version.n)
   const latest = version.n === room.current
@@ -177,6 +199,7 @@ function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'o
       {!latest && <button className="jump" onClick={() => onSelect(room.current)}>
         Review latest version · v{room.current}
       </button>}
+      <RestoreNote version={version} onSelect={onSelect} />
       <ul>
         {checks.map((check) => {
           const status = check.id in version.checks ? version.checks[check.id]
@@ -197,7 +220,8 @@ function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'o
       {approval && <p className="signed" role="status"><CircleCheck size={16} /> Approved by {approval.by} · v{version.n}</p>}
       {version.source === 'offline template' && room.model !== 'offline template' &&
         <p className="hint">v{version.n} used the offline template. See Activity for details.</p>}
-      {version.source === 'theme renderer' && <p className="hint">The theme renderer applied the selected hero colors.</p>}
+      {version.source === 'theme renderer' && !version.restores?.length &&
+        <p className="hint">The theme renderer applied the selected hero colors.</p>}
       {version.parent !== null && <p className="hint">Approval records a decision. It never publishes the site.</p>}
     </section>
   )
@@ -291,7 +315,7 @@ export function ReviewPanel(props: Props) {
     <aside className="review-panel" aria-label="Review" data-built={room.current > 0}>
       {!room.building && !reply && warning && <p className="warning" role="status">{warning}</p>}
       {open && <Pins {...props} busy={blocked} />}
-      {who === 'client' && <RequestBox busy={blocked} onAction={onAction} reply={reply} />}
+      {who === 'client' && <RequestBox busy={blocked} onAction={onAction} reply={reply} hasHistory={room.checks.some((c) => c.kind === 'section_theme')} />}
       {(who === 'lead' || room.brief) && <section className="brief">
         <h2><MessageSquare size={16} /> Client brief {room.brief && <small>{room.brief.by}</small>}</h2>
         {room.brief ? <p>{room.brief.text}</p> : <p className="hint">Waiting for the client to request a change.</p>}

@@ -283,11 +283,13 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
               <textarea
                 autoFocus
                 aria-label="Pin comment"
-                placeholder="What should change here?"
+                placeholder={draft.section === 'hero' && room.checks.some((c) => c.kind === 'section_theme')
+                  ? 'Try “bring back the previous background” or “redo the background”'
+                  : 'What should change here?'}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 maxLength={400}
-                rows={2}
+                rows={draft.section === 'hero' && room.current > 0 ? 3 : 2}
               />
               <button className="pv-post" disabled={busy || !text.trim()}>Post pin</button>
             </form>

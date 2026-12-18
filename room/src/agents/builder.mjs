@@ -26,8 +26,8 @@ export function renderTheme(html, checks) {
   return setHeroTheme(html, check.expect.theme);
 }
 
-/** Deterministic edits for offline mode and last-resort repair. All replacements are literal. */
-export function templateBuild(html, checks) {
+/** Apply checked values literally for restores, offline edits and last-resort repairs. */
+export function applyValues(html, checks) {
   let out = html;
   for (const { section, kind, expect: e } of checks) {
     if (!EDITABLE.includes(section) || !e) continue;
@@ -51,6 +51,8 @@ export function templateBuild(html, checks) {
   }
   return renderTheme(out, checks);
 }
+
+export const templateBuild = applyValues;
 
 function fixedText(id, inner) {
   // A change to a table or a link may not silently replace the café name, tagline or address.
@@ -76,6 +78,9 @@ export function applySections(html, sections, allowed = EDITABLE, allowHeroText 
 }
 
 export async function build({ html, tasks, checks, comments = [], budget }) {
+  if (tasks?.length && tasks.every((t) => t.restore)) {
+    return { html: applyValues(html, checks), source: 'version history', touched: [...new Set(checks.map((c) => c.section))] };
+  }
   const content = checks.filter((c) => c.kind !== 'section_theme');
   if (!content.length && checks.length) {
     return { html: renderTheme(html, checks), source: 'theme renderer', touched: ['hero'] };

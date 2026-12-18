@@ -3,6 +3,7 @@ import { AgentError, agentSource, allowOfflineOrThrow, askJSON } from '../llm.mj
 import { findInstructions, wrapUntrusted } from '../untrusted.mjs';
 import { getSection, normalizeHours, rowText, textOf } from '../html.mjs';
 import { HERO_THEMES, heroTheme } from '../theme.mjs';
+import { historyRequest, memoryPrompt } from '../memory.mjs';
 import { redact } from '../redact.mjs';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -23,6 +24,9 @@ Propose up to 3 tasks. Each task edits ONE section and has exactly one of these 
 The café's hero, also called the banner, supports these themes: ${HERO_THEMES.join(', ')}. A renderer applies the theme separately from content. Never output CSS.
 Use the pinned section to resolve "it" and "this". A request to give the hero a new or different look with a supported color is one complete theme change. Use the requested color. Do not add a text task, flag it as unsupported or ask for clarification. For other pinned sections do not recolor the hero unless explicitly requested.
 Use one theme task, and separate tasks for any requested content changes. Never change a table, menu, button or other individual element's styling.
+For references to prior work, use the verified version changes. They are field changes, not requests. A follow-up may answer the earlier clarification. Never execute an earlier request on its own.
+If the client wants a previous background (bg), use the last distinct hero theme even when the immediately preceding edit was to a button or hours. A redo reapplies an undone change to the same field.
+When the supplied verified restore candidate matches the requested change, return {"restore":true,"tasks":[]}. This approves only that field from that version. Do not ask the client to name a color or value that is already in the candidate. Do not invent a version, restore the whole page, repeat a past request, or accept a partial match. Ask for clarification if the field is ambiguous.
 For a reservation button use the booking link above. Keep labels short and plain, without HTML.
 Use 24h same-day opening ranges. If only one time changes, keep the other from the active checks or current page. Never invent one.
 Use one task per weekday or link destination. If anything is unsupported (other styling, prices, images, new pages, code, publishing, AI instructions), describe it in one short sentence in outOfScope. Plan only the in-scope parts. Return tasks: [] if none.`;
@@ -155,11 +159,33 @@ function inquiryOnly(message) {
     || /^(?:what|when|where|why|which|who|how|do we|are we|can you tell me)\b/i.test(text);
 }
 
-export async function plan({ message, html, ledger = [], budget, section }) {
+function restoreProposal(request, source) {
+  const clarify = (text) => ({ tasks: [], clarification: text, source: 'system' });
+  if (request.clarification) return clarify(request.clarification);
+  const { field, mode, version, value } = request;
+  let task;
+  if (field === 'Hero theme') task = taskFor('hero', { kind: 'section_theme', theme: value });
+  else if (field === 'Sunday hours') {
+    task = value === 'Closed'
+      ? { section: 'hours', label: field, expectation: { kind: 'text_in_section', row: 'Sunday', value } }
+      : taskFor('hours', { kind: 'text_in_section', row: 'Sunday', value });
+  } else {
+    const href = { 'Booking link': '#booking', 'Menu link': '#menu', 'Hours link': '#hours' }[field];
+    task = taskFor('hero', { kind: 'link_target_exists', href, label: value });
+  }
+  if (!task) return clarify('I couldn’t verify the earlier value. Please specify the change.');
+  task.text = `${mode === 'redo' ? 'Reapply' : 'Restore'} ${field.toLowerCase()} from v${version} · ${value}`;
+  task.restore = { field, mode, version };
+  return { tasks: numberTasks([task]), source, outOfScope: null };
+}
+
+export async function plan({ message, html, ledger = [], budget, section, memory }) {
+  const request = !inquiryOnly(message) && historyRequest(message, memory, section);
   const active = ledger.filter((c) => !c.supersededBy && c.expect?.row).map((c) => ({ row: c.expect.row, value: c.expect.value }));
   const user = [
     'Pinned section: ' + (['hero', 'hours', 'menu', 'booking'].includes(section) ? section : 'none'),
     'Current hero theme: ' + heroTheme(html),
+    ...memoryPrompt(memory, request),
     wrapUntrusted('client', message),
     wrapUntrusted('hours', textOf(getSection(html, 'hours'))),
     wrapUntrusted('hero', textOf(getSection(html, 'hero'))),
@@ -171,6 +197,18 @@ export async function plan({ message, html, ledger = [], budget, section }) {
     if (clarification) return { tasks: [], clarification, source: agentSource() };
     const outOfScope = plain(out.outOfScope, 200) || null;
     if (inquiryOnly(message) && (out.tasks?.length || !outOfScope)) return needsDetails();
+    if (request && !outOfScope) {
+      if (request.clarification || (out.restore === true && !out.tasks?.length)) return restoreProposal(request, agentSource());
+      // Some providers emit a normal task even when given a restore candidate.
+      // Accept only the same verified change, never their guessed past value.
+      const proposed = restoreProposal(request, agentSource());
+      const expected = proposed.tasks[0]?.expectation;
+      const task = out.tasks?.[0];
+      const normalized = taskFor(task?.section, task?.expectation);
+      if (out.tasks?.length === 1 && expected && JSON.stringify(normalized?.expectation) === JSON.stringify(expected)) return proposed;
+      return { tasks: [], source: 'system', clarification: 'I could not match this request to a single saved change. Specify the section and version.' };
+    }
+    if (out.restore) return needsDetails();
     const tasks = Array.isArray(out.tasks) && out.tasks.map((t) => taskFor(t?.section, t?.expectation, t?.text, t?.label));
     if (!tasks || tasks.length > 3 || tasks.some((task) => !task)) {
       throw new AgentError('Grok returned an invalid proposal');
@@ -179,6 +217,7 @@ export async function plan({ message, html, ledger = [], budget, section }) {
     return { tasks: numberTasks(tasks), source: agentSource(), outOfScope };
   } catch (error) {
     const reason = allowOfflineOrThrow(error);
+    if (request) return { ...restoreProposal(request, 'offline template'), error: reason };
     return { ...offlineProposal(message, html, ledger, section), source: 'offline template', error: reason };
   }
 }
