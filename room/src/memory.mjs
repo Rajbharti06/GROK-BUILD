@@ -4,6 +4,7 @@ import { recall } from './history.mjs';
 import { findInstructions, wrapUntrusted } from './untrusted.mjs';
 
 const fields = [
+  ['Hero media', /\b(photo|image|video|clip|illustration|media|picture)\b/i],
   ['Hero theme', /\b(bg|background|theme|colou?rs?|palette|look|style)\b/i],
   ['Menu link', /\bmenu (button|link)\b/i],
   ['Hours link', /\bhours (button|link)\b/i],
@@ -13,6 +14,9 @@ const fields = [
 
 function target(text) {
   const matches = fields.filter(([, pattern]) => pattern.test(text)).map(([field]) => field);
+  if (matches.includes('Hero media') && matches.includes('Hero theme') && !/\b(theme|colou?r)\b/i.test(text)) {
+    matches.splice(matches.indexOf('Hero theme'), 1);
+  }
   if (!matches.length && /\b(button|link)\b/i.test(text)) matches.push('Booking link');
   if (!matches.length && /\bhours\b/i.test(text)) matches.push('Sunday hours');
   return matches;
@@ -27,7 +31,7 @@ export function historyRequest(message, memory, section) {
   let text = message.trim();
   const previous = memory.turns?.at(-1)?.request;
   if (!historyWords.test(text) && previous && historyWords.test(previous) &&
-      /^(?:just |only |the |i meant? |its |that )*(?:bg|background|theme|colou?r|button(?: text)?|booking link|sunday(?: hours)?|hours)[.!? ]*$/i.test(text)) {
+      /^(?:just |only |the |i meant? |its |that )*(?:bg|background|theme|colou?r|photo|picture|image|video|illustration|media|button(?: text)?|booking link|sunday(?: hours)?|hours)[.!? ]*$/i.test(text)) {
     text = previous + ' ' + text;
   }
   // A short answer can also supply the version missing from the first request.
@@ -46,12 +50,19 @@ export function historyRequest(message, memory, section) {
   const matches = target(text);
   let field = matches[0];
   const { history, current } = memory;
+  // "Background" can refer to an uploaded picture or a color treatment.
+  // Choose whichever of those was changed most recently on the visible page.
+  if (field === 'Hero theme' && /\b(bg|background)\b/i.test(text) && !/\b(theme|colou?r)\b/i.test(text)) {
+    const changed = history.findLast((h) => h.version <= (memory.pinVersion ?? current) &&
+      (h.field === 'Hero theme' || h.field === 'Hero media') && (mode !== 'redo' || h.mode === 'undo'));
+    if (changed) field = changed.field;
+  }
   if (!field && mode === 'redo') {
     const options = fields.filter(([f]) => recall(history, f, mode, version, current));
     if (options.length === 1) field = options[0][0];
   }
   if (matches.length > 1 || explicit.length > 1 || /\b(not|don't|don’t|never|except|instead of)\b/i.test(text) ||
-      /\b(and|also|then|plus)\b/i.test(text) || (field === 'Hero theme' && (
+      /\b(and|also|then|plus)\b/i.test(text) || (['Hero theme', 'Hero media'].includes(field) && (
         /\b(button|link|menu|table|page footer|heading|title)\b/i.test(text) ||
         (section && section !== 'hero' && !/\b(hero|banner)\b/i.test(text))))) {
     return { clarification: 'Which single change should I restore? Name the section and optionally the version.' };
@@ -86,10 +97,12 @@ export function historyRequest(message, memory, section) {
 export function memoryPrompt(memory, request) {
   if (!memory) return [];
   const { current, pinVersion, turns, history } = memory;
+  const summary = (s) => JSON.stringify(s, (_key, value) => typeof value === 'string'
+    ? value.replace(/^(image|video|illustration):[a-f0-9]{32}$/, '$1') : value);
   return [
     'Current version: v' + current + (pinVersion != null ? '. Pinned version: v' + pinVersion : ''),
-    wrapUntrusted('verified changes oldest to newest', JSON.stringify(history.slice(-16))),
+    wrapUntrusted('verified changes oldest to newest', summary(history.slice(-16))),
     ...(turns?.length ? [wrapUntrusted('earlier clarification turns', JSON.stringify(turns.slice(-3)))] : []),
-    ...(request?.field ? [wrapUntrusted('verified restore candidate', JSON.stringify(request))] : []),
+    ...(request?.field ? [wrapUntrusted('verified restore candidate', summary(request))] : []),
   ];
 }

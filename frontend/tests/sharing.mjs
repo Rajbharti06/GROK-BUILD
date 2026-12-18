@@ -28,7 +28,12 @@ async function bookingLink(page, version) {
   return link
 }
 
-async function postPin(client, version, label, target, text) {
+async function attach(container, file) {
+  await container.locator('input[type="file"]').setInputFiles(file)
+  await container.locator('.attachment-preview').getByText(file.name, { exact: true }).waitFor()
+}
+
+async function postPin(client, version, label, target, text, file) {
   await button(client, 'Add pin').tap()
   // The overlay and iframe share an origin. Measure the live target at the phone's current layout.
   const position = await target.evaluate((element) => {
@@ -38,7 +43,165 @@ async function postPin(client, version, label, target, text) {
   await client.locator('.pin-overlay').tap({ position })
   await client.getByText('v' + version + ' · ' + label, { exact: true }).waitFor()
   await client.getByLabel('Pin comment').fill(text)
+  if (file) await attach(client.locator('.pv-card'), file)
   await button(client, 'Post pin').tap()
+}
+
+// Generate small, decodable fixtures in the isolated browser. No camera, microphone or external files.
+async function mediaFixtures(page) {
+  await page.bringToFront()
+  const { photo, video, replacement } = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 160, height: 90 })
+    const ctx = canvas.getContext('2d')
+    const draw = (color, x) => {
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(x, 30, 30, 30)
+    }
+    draw('#a23f36', 65)
+    const photo = canvas.toDataURL('image/png').split(',')[1]
+    async function record(color) {
+      const stream = canvas.captureStream(12)
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' })
+      const chunks = []
+      recorder.ondataavailable = ({ data }) => chunks.push(data)
+      const finished = new Promise((resolve, reject) => {
+        recorder.onstop = resolve
+        recorder.onerror = (event) => reject(event.error)
+      })
+      recorder.start()
+      for (let frame = 0; frame < 10; frame++) {
+        draw(color, frame * 12)
+        await new Promise((resolve) => setTimeout(resolve, 90))
+      }
+      recorder.stop()
+      await finished
+      stream.getTracks().forEach((track) => track.stop())
+      return [...new Uint8Array(await new Blob(chunks).arrayBuffer())]
+    }
+    return { photo, video: await record('#186b86'), replacement: await record('#8a4b99') }
+  })
+  return {
+    photo: { name: 'outside.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') },
+    video: { name: 'tour.webm', mimeType: 'video/webm', buffer: Buffer.from(video) },
+    replacement: { name: 'patio.webm', mimeType: 'video/webm', buffer: Buffer.from(replacement) },
+  }
+}
+
+async function checkUpload(client, origin, upload, file) {
+  assert.equal(upload.name, file.name)
+  assert.equal(upload.mime, file.mimeType)
+  assert.equal(upload.size, file.buffer.length)
+  assert.equal(upload.url, '/room/cafe/uploads/' + upload.id)
+  const response = await client.request.get(origin + upload.url)
+  assert.equal(response.status(), 200)
+  assert.equal(Number(response.headers()['content-length']), file.buffer.length)
+  assert.deepEqual(await response.body(), file.buffer)
+  if (upload.kind === 'video') {
+    const range = await client.request.get(origin + upload.url, { headers: { Range: 'bytes=8-39' } })
+    assert.equal(range.status(), 206)
+    assert.equal(range.headers()['content-range'], 'bytes 8-39/' + file.buffer.length)
+    assert.deepEqual(await range.body(), file.buffer.subarray(8, 40))
+  }
+}
+
+async function checkPlayback(client, version, upload) {
+  const video = hero(client, version).locator('video')
+  await client.bringToFront()
+  await video.scrollIntoViewIfNeeded()
+  // Wait for Chrome to start playback. A rejected play() should report the media error directly.
+  await video.evaluate((player) => player.play())
+  await client.waitForFunction((n) => {
+    const frame = document.querySelector('iframe[title="v' + n + '"]')
+    const player = frame?.contentDocument?.querySelector('#hero video')
+    return player?.videoWidth === 160 && player.videoHeight === 90 && player.currentTime > 0.05
+  }, version, { polling: 50 })
+  const properties = await video.evaluate((player) => ({
+    path: new URL(player.currentSrc).pathname, muted: player.muted, controls: player.controls,
+  }))
+  assert.deepEqual(properties, { path: upload.url, muted: true, controls: true })
+}
+
+async function checkMedia({ client, lead, origin, sends, roomState, versionHtml }) {
+  const { photo, video, replacement } = await mediaFixtures(client)
+  const prior = await versionHtml(6)
+  const before = await background(client, 6)
+  const start = sends.length
+
+  async function checkVersion(n, upload) {
+    await sunday(client, n).getByText('09:00–17:00').waitFor()
+    await bookingLink(client, n)
+    const state = await roomState()
+    assert.equal(state.current, n)
+    const check = state.checks.find((c) => c.kind === 'hero_media' && !c.supersededBy)
+    assert.equal(check?.section, 'hero')
+    assert.equal(check.expect.mediaId, upload.id)
+    assert.equal(check.expect.mediaKind, upload.kind)
+    assert.equal(state.versions[n].checks[check.id], 'pass')
+    const label = upload.kind === 'image' ? 'Photo' : 'Video'
+    await client.locator('.ledger li:not(.superseded)').getByText('Hero background · ' + label, { exact: true }).waitFor()
+    assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 6)
+    const style = await background(client, n)
+    assert.equal(style.backgroundColor, before.backgroundColor)
+    if (upload.kind === 'image') assert.ok(style.backgroundImage.includes(upload.url))
+    else await checkPlayback(client, n, upload)
+  }
+
+  // A missing file must ask for an upload and allow the same text to be saved with a real photo.
+  const text = 'i want this to be a photo of my cafe from outisde'
+  await postPin(client, 6, 'hero', hero(client, 6).locator('h1'), text)
+  await button(pinCard(lead, text), 'Send to agents').click()
+  const pin = pinCard(client, text)
+  await button(pin, 'Revise pin').waitFor()
+  assert.match(await pin.locator('.pin-reason').innerText(), /upload|attach|add (your|a|the) (image|photo)/i)
+  assert.equal((await roomState()).current, 6)
+  await button(pin, 'Revise pin').tap()
+  assert.equal(await client.getByLabel('Revise pin K5', { exact: true }).inputValue(), text)
+  await attach(client.locator('.pin-revision'), photo)
+  await button(client, 'Save revision').tap()
+  const leadPhoto = pinCard(lead, text).locator('.attachment-preview img')
+  await leadPhoto.scrollIntoViewIfNeeded()
+  assert.equal(await leadPhoto.evaluate(async (img) => { await img.decode(); return img.naturalWidth }), 160)
+  const saved = (await roomState()).comments.find((comment) => comment.id === 'K5')
+  assert.equal(saved.text, text)
+  assert.equal(saved.attachment.kind, 'image')
+  await checkUpload(client, origin, saved.attachment, photo)
+  await button(pinCard(lead, text), 'Send to agents').click()
+  await pin.getByText('resolved in v7 ✓', { exact: true }).waitFor()
+  assert.deepEqual(sends.slice(start), ['K5', 'K5'])
+  await checkVersion(7, saved.attachment)
+  const photoPage = await versionHtml(7)
+
+  // A request needs lead approval. A later pin can replace the clip directly.
+  const composer = client.locator('.request-box')
+  await composer.getByLabel('Ask for a change').fill('Use this video as the hero background')
+  await attach(composer, video)
+  await button(composer, 'Send request').tap()
+  await lead.locator('.brief .attachment-preview video').waitFor()
+  const tour = (await roomState()).brief.attachment
+  assert.equal(tour.kind, 'video')
+  await checkUpload(client, origin, tour, video)
+  await button(lead, 'Approve & build').click()
+  await checkVersion(8, tour)
+  const videoPage = await versionHtml(8)
+
+  const swap = 'Replace the hero video with this clip'
+  await postPin(client, 8, 'hero', hero(client, 8).locator('h1'), swap, replacement)
+  await pinCard(lead, swap).locator('.attachment-preview video').waitFor()
+  const patio = (await roomState()).comments.find((comment) => comment.id === 'K6').attachment
+  assert.equal(patio.kind, 'video')
+  assert.notEqual(patio.id, tour.id)
+  await checkUpload(client, origin, patio, replacement)
+  await button(pinCard(lead, swap), 'Send to agents').click()
+  await pinCard(client, swap).getByText('resolved in v9 ✓', { exact: true }).waitFor()
+  await checkVersion(9, patio)
+  assert.deepEqual(sends.slice(start), ['K5', 'K5', 'K6'])
+  assert.equal(await versionHtml(6), prior)
+  assert.equal(await versionHtml(7), photoPage)
+  assert.equal(await versionHtml(8), videoPage)
+  await client.getByLabel('Preview version').selectOption('8')
+  await checkPlayback(client, 8, tour)
 }
 
 let server, browser
@@ -278,6 +441,7 @@ try {
     assert.equal(await versionHtml(n), html, 'Undo or redo modified v' + n)
   }
 
+  await checkMedia({ client, lead, origin, sends, roomState, versionHtml })
   await button(lead, 'Reset demo').click()
   await button(lead.getByRole('dialog'), 'Reset demo').click()
   await sunday(client, 0).getByText('Closed').waitFor()
@@ -291,7 +455,7 @@ try {
   await button(lead, 'Retry').waitFor()
   assert.equal(await client.getByLabel('Preview version').inputValue(), '0')
   assert.deepEqual(errors, [])
-  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, green hero, pin revision, undo/redo, reset and blocked retry.')
+  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, green hero, pin revision, undo/redo, media uploads and playback, reset and blocked retry.')
 } finally {
   await browser?.close()
   if (server?.kill()) await once(server, 'exit')

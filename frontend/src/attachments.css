@@ -1,0 +1,80 @@
+.attachment-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #60636d;
+}
+.attachment-picker [role="alert"] { color: #a42a16; }
+.attachment-picker [role="status"] { color: #5b4290; }
+.attachment-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; }
+.attachment-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  min-height: 30px;
+  font-weight: 560;
+  color: #393d46;
+}
+.attachment-tools button + button { color: #5b4290; }
+.attachment-tools button:disabled { opacity: .57; }
+.attachment-tools button:hover:not(:disabled) { text-decoration: underline; }
+.attachment-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  background: #f5f6f8;
+  border: 1px solid #e6e7ea;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.brief > .attachment-preview, .feedback-item > .attachment-preview { margin-top: 9px; }
+.attachment-image { position: relative; }
+.attachment-image:focus-visible { outline-offset: -3px; }
+.attachment-image svg {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  background: #202125ca;
+  border-radius: 6px;
+  width: 25px;
+  height: 25px;
+  padding: 5px;
+  color: white;
+}
+.attachment-image img, .attachment-preview video {
+  display: block;
+  width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  background: #202125;
+}
+.attachment-picker .attachment-image img { max-height: 105px; }
+.attachment-meta {
+  display: flex;
+  align-items: center;
+  padding: 7px 8px;
+  gap: 5px;
+  color: #404149;
+}
+.attachment-meta > div { min-width: 0; flex: 1; }
+.attachment-meta strong, .attachment-meta small {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.45;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.attachment-meta small { font-size: 11px; font-weight: 430; color: #62656e; }
+.attachment-meta .icon-button:hover { background: #e6e7ea; }
+.attachment-preview dialog { width: min(940px, calc(100vw - 28px)); }
+.attachment-preview .modal-body h2 { overflow-wrap: anywhere; min-width: 0; font-size: 15px; }
+.attachment-large { display: block; max-width: 100%; max-height: 72dvh; margin: 14px auto 0; }
+@media (pointer: coarse) {
+  .attachment-tools button { min-height: 36px; }
+}

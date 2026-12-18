@@ -37,6 +37,88 @@ async function act(type, body = {}, seen = R) {
   return j;
 }
 
+// Files stay local to this room. Build the preview URL from the opaque ID,
+// never a user-provided URL or filename.
+const formats = 'image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf,text/plain';
+const validId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
+function attachmentHtml(item) {
+  if (!validId(item?.id)) return '';
+  const url = '/room/cafe/uploads/' + item.id;
+  const name = esc(item.name);
+  const preview = item.kind === 'image' ? '<img loading="lazy" src="' + url + '" alt="' + name + '">' :
+    item.kind === 'video' ? '<video controls playsinline preload="metadata" src="' + url + '" aria-label="' + name + '"></video>' : '';
+  return '<div class="attachment">' + preview + '<a href="' + url + '" target="_blank" rel="noopener noreferrer"' +
+    (item.kind === 'file' ? ' download' : '') + '>' + (preview ? 'Open ' : 'Download ') + name + '</a></div>';
+}
+
+function picker(label, id = '') {
+  return '<div class="file-picker"><label>' + esc(label) +
+    '<input type="file" accept="' + formats + '"' + (id ? ' id="' + id + '"' : '') + '></label>' +
+    '<div>JPG, PNG, WebP, MP4, WebM, PDF or TXT · 25 MiB max</div>' +
+    '<div class="selection" role="status"></div><button data-generate>Generate illustration</button>' +
+    '<button data-clear class="hidden">Clear selection</button></div>';
+}
+$('#requestFiles').innerHTML = picker('Attach to your request', 'requestFile');
+$('#commentFiles').innerHTML = picker('Attach to this comment', 'commentFile');
+
+function selection(box, item) {
+  box.attachment = item;
+  const file = box.querySelector('input').files[0];
+  box.querySelector('.selection').innerHTML = attachmentHtml(item);
+  box.querySelector('[data-clear]').classList.toggle('hidden', !file && !item);
+}
+
+async function submitFileAction(button, type, body = {}) {
+  const group = button.closest('details, .card');
+  const textBox = group.querySelector('textarea');
+  const box = group.querySelector('.file-picker');
+  const input = box.querySelector('input');
+  const file = input.files[0];
+  const text = textBox.value.trim();
+  const generate = type === 'generate';
+  if (generate && (!text || (textBox.id === 'requestText' && text === textBox.defaultValue.trim()))) {
+    return toast('Describe your illustration in the text box first.', true);
+  }
+  if (!text && !file && !box.attachment) return toast('Enter a message or attach a file.', true);
+  if (type === 'edit_comment' && !file && !box.attachment &&
+      R.comments.find((k) => k.id === body.commentId)?.text === text) return toast('Revise the text or attach a file.', true);
+  const seen = R;
+  const label = button.textContent;
+  const controls = group.querySelectorAll('button, textarea, input, select');
+  group.setAttribute('aria-busy', 'true');
+  controls.forEach((control) => { control.disabled = true; });
+  try {
+    if (generate || (file && !box.attachment)) {
+      button.textContent = generate ? 'Drawing…' : 'Uploading…';
+      const path = generate ? '/generate' : '/uploads?name=' + encodeURIComponent(file.name);
+      const response = await fetch('/room/cafe' + path, {
+        method: 'POST', headers: { 'content-type': generate ? 'application/json' : file.type },
+        body: generate ? JSON.stringify({ type, text }) : file,
+      });
+      const item = await response.json();
+      if (!response.ok || !validId(item.id)) return toast(item.error || 'Could not attach the file.', true);
+      if (!box.isConnected) return toast('The comment changed. Review it again.', true);
+      if (generate) input.value = '';
+      selection(box, item);
+      if (generate) return toast('Illustration ready. Review it before sending.');
+    }
+    button.textContent = 'Sending…';
+    const sent = await act(type, { ...body, text, attachmentId: box.attachment?.id }, seen);
+    if (!sent) return;
+    input.value = '';
+    selection(box, null);
+    if (type === 'comment') { textBox.value = ''; toast('Comment sent on v' + body.version); }
+    if (type === 'edit_comment') toast('Revision saved.');
+  } catch {
+    toast('Could not reach the room. Try again.', true);
+  } finally {
+    group.removeAttribute('aria-busy');
+    button.textContent = label;
+    controls.forEach((control) => { control.disabled = false; });
+    if (R) render(R);
+  }
+}
+
 // ------------------------------------------------------------------ live updates (SSE, poll fallback)
 function connect() {
   const es = new EventSource(`/room/${ROOM}/events`);
@@ -100,6 +182,8 @@ function checkLine(c, status, plain) {
     label = `“${esc(c.expect.label)}” goes to the ${esc(c.expect.href.slice(1))} section`;
   } else if (c.kind === 'section_theme') {
     label = `Hero theme · ${esc(c.expect.theme)}`;
+  } else if (c.kind === 'hero_media') {
+    label = 'Banner media · ' + esc(c.expect.mediaKind);
   } else if (c.kind === 'unchanged') {
     label = plain ? 'Menu and weekday hours · unchanged' : esc(c.label);
   } else if (c.kind === 'safe_markup') {
@@ -112,6 +196,7 @@ function checkLine(c, status, plain) {
 
 function render(state) {
   R = state;
+  document.body.classList.toggle('offline', R.model === 'offline template');
   if (lastCurrent !== R.current) { sel = R.current; lastCurrent = R.current; }
   if (!R.versions.some((v) => v.n === sel)) sel = R.current;
   const version = R.versions.find((v) => v.n === sel);
@@ -167,7 +252,8 @@ function render(state) {
   $('#clientPanel').classList.toggle('hidden', ROLE !== 'client');
   $('#leadPanel').classList.toggle('hidden', ROLE !== 'lead');
   $('#leadTools').classList.toggle('hidden', ROLE !== 'lead');
-  $('#sendRequest').disabled = R.building;
+  $('#sendRequest').disabled = R.building || !!$('#sendRequest').closest('[aria-busy="true"]');
+  setHTML($('#sharedFile'), R.brief?.attachment ? '<p class="muted">Shared with the team</p>' + attachmentHtml(R.brief.attachment) : '');
   $('#commentVersion').textContent = `v${sel}`;
   if (!$('#commentTarget').options.length) {
     $('#commentTarget').innerHTML = DAYS.map((d) => `<option value="hours|${d}" ${d === 'Sunday' ? 'selected' : ''}>Opening hours · ${d} row</option>`).join('')
@@ -200,6 +286,7 @@ function pinActions(k, withDispatch) {
       <details>
         <summary>Revise pin</summary>
         <textarea rows="3" maxlength="400" aria-label="Revise pin ${esc(k.id)}">${esc(k.text)}</textarea>
+        ${picker(k.attachment ? 'Replace attached file' : 'Attach to this revision')}
         <button data-revise="${esc(k.id)}" ${disabled}>Save revision</button>
       </details>`;
   }
@@ -210,13 +297,14 @@ function commentsHtml(withDispatch) {
   return R.comments.slice().reverse().map((k) => `
     <div class="comment ${k.status}">
       <div>${esc(k.text)}</div>
+      ${attachmentHtml(k.attachment)}
       <div class="meta">${esc(k.id)} · ${esc(k.by)} on v${k.version}${k.row ? ` · ${esc(k.row)} row` : ` · #${esc(k.section)}`} · ${k.status === 'resolved' ? `resolved in v${k.resolvedIn} ✓` : esc(k.status)}</div>
       ${pinActions(k, withDispatch)}
     </div>`).join('');
 }
 
 function renderLead() {
-  setHTML($('#briefCard'), `<h3>Client brief</h3>${R.brief ? `<p>“${esc(R.brief.text)}”</p><p class="muted">${esc(R.brief.by)} · ${fmtTime(R.brief.at)}</p>` : '<p class="muted">Waiting for the client to ask for a change.</p>'}`);
+  setHTML($('#briefCard'), `<h3>Client brief</h3>${R.brief ? `<p>“${esc(R.brief.text)}”</p>${attachmentHtml(R.brief.attachment)}<p class="muted">${esc(R.brief.by)} · ${fmtTime(R.brief.at)}</p>` : '<p class="muted">Waiting for the client to ask for a change.</p>'}`);
 
   const p = R.plan;
   let plan = '<h3>Plan</h3>';
@@ -248,34 +336,29 @@ function renderLead() {
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
+  if (t.hasAttribute('data-clear')) {
+    const box = t.closest('.file-picker');
+    box.querySelector('input').value = '';
+    selection(box, null);
+    return;
+  }
+  if (t.hasAttribute('data-generate')) return submitFileAction(t, 'generate');
   if (t.dataset.v) { sel = Number(t.dataset.v); render(R); return; }
   if (t.dataset.revise) {
-    const commentId = t.dataset.revise;
-    const text = t.closest('details').querySelector('textarea').value.trim();
-    if (!text || text === R.comments.find((k) => k.id === commentId)?.text) return toast('Change the pin text first.', true);
-    t.disabled = true;
-    try { await act('edit_comment', { commentId, text }); }
-    finally { t.disabled = false; }
-    return;
+    return submitFileAction(t, 'edit_comment', { commentId: t.dataset.revise });
   }
   if (t.dataset.dispatch) {
     t.disabled = true;
     const commentId = t.dataset.dispatch;
-    await act('dispatch_comment', { commentId, seenText: R.comments.find((k) => k.id === commentId)?.text });
+    const pin = R.comments.find((k) => k.id === commentId);
+    if (!await act('dispatch_comment', { commentId, seenText: pin?.text, seenAttachmentId: pin?.attachment?.id ?? null })) t.disabled = false;
     return;
   }
   switch (t.id) {
-    case 'sendRequest': {
-      const text = $('#requestText').value.trim();
-      if (text) { t.disabled = true; await act('request', { text }); }
-      break;
-    }
+    case 'sendRequest': return submitFileAction(t, 'request');
     case 'sendComment': {
-      const text = $('#commentText').value.trim();
-      if (!text) return toast('Write a comment first.');
       const [section, row] = $('#commentTarget').value.split('|');
-      if (await act('comment', { version: sel, section, row: row || null, text })) { $('#commentText').value = ''; toast(`Comment sent on v${sel}`); }
-      break;
+      return submitFileAction(t, 'comment', { version: sel, section, row: row || null });
     }
     case 'approvePlan': {
       const reviewer = $('#reviewer')?.value;
@@ -299,6 +382,22 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'compare') render(R);
+  if (e.target.id === 'commentTarget') e.target.dataset.chosen = 'true';
+  if (e.target.type !== 'file') return;
+  const input = e.target;
+  const file = input.files[0];
+  if (file && (!formats.split(',').includes(file.type) || !file.size || file.size > 25 * 1024 * 1024)) {
+    input.value = '';
+    toast('Select a supported, non-empty file of up to 25 MiB.', true);
+  } else if (file) {
+    const request = $('#requestText');
+    if (input.id === 'requestFile' && request.value === request.defaultValue) request.value = '';
+    if (input.id === 'commentFile' && !$('#commentTarget').dataset.chosen && !$('#commentText').value.trim() && /^(image|video)\//.test(file.type)) {
+      $('#commentTarget').value = 'hero|';
+      toast('Top banner selected. You can change the comment location.');
+    }
+  }
+  selection(input.closest('.file-picker'), null);
 });
 
 connect();

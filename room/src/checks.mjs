@@ -1,5 +1,6 @@
 // The check ledger's rules. Pure functions, no I/O, no model.
 // Result shape follows The-Orchestrator's quality gate: { passed, checks: [{ id, status, message }] }.
+import { heroMedia, mediaValue, setHeroMedia, stripMedia, validMedia } from './media.mjs';
 import { HERO_THEMES, heroTheme, setHeroTheme } from './theme.mjs';
 import { EDITABLE, getSection, normTime, rowText, setSection, textOf } from './html.mjs';
 
@@ -12,6 +13,12 @@ function shell(html) {
 }
 
 export function safeMarkup(html, parentHtml) {
+  const media = heroMedia(html);
+  if (!media || (parentHtml && (!heroMedia(parentHtml) || mediaValue(media) !== mediaValue(heroMedia(parentHtml))))) {
+    return 'Unexpected banner media';
+  }
+  html = stripMedia(html);
+  if (parentHtml) parentHtml = stripMedia(parentHtml);
   if ((html.match(/<section\b/gi) || []).length !== (html.match(/<\/section>/gi) || []).length) {
     return 'Unexpected section boundary';
   }
@@ -55,6 +62,13 @@ export function runCheck(check, html, parentHtml) {
     case 'safe_markup': {
       const why = safeMarkup(html, parentHtml);
       return why ? fail(why) : pass('No scripts, handlers or outside links');
+    }
+    case 'hero_media': {
+      const actual = heroMedia(html);
+      if (check.section !== 'hero' || !validMedia(e) || !actual || mediaValue(actual) !== mediaValue(e)) {
+        return fail('The banner does not match the selected media');
+      }
+      return pass(e.label + ' on the banner');
     }
     case 'section_theme': {
       if (check.section !== 'hero' || !HERO_THEMES.includes(e.theme)) return fail('Unknown hero theme');
@@ -111,8 +125,10 @@ export function runLedger(ledger, html, parentHtml) {
   // Compare against the exact shell authorized by the ledger. An arbitrary style
   // block, an extra copy or even a different approved color still fails C0.
   const theme = active.find((c) => c.kind === 'section_theme' && c.section === 'hero')?.expect?.theme;
-  const expected = parentHtml && HERO_THEMES.includes(theme) && heroTheme(parentHtml)
+  let expected = parentHtml && HERO_THEMES.includes(theme) && heroTheme(parentHtml)
     ? setHeroTheme(parentHtml, theme) : parentHtml;
+  const media = active.find((c) => c.kind === 'hero_media' && c.section === 'hero')?.expect;
+  if (expected && validMedia(media) && heroMedia(expected)) expected = setHeroMedia(expected, media);
   const checks = active.map((c) => runCheck(c, html, c.kind === 'safe_markup' ? expected : parentHtml));
   return { passed: checks.every((c) => c.status === 'pass'), checks };
 }

@@ -4,10 +4,17 @@
 export type Who = 'client' | 'lead'
 export type CheckStatus = 'pass' | 'fail' | 'pending'
 export type SectionId = 'hero' | 'hours' | 'menu' | 'booking'
-export type CheckKind = 'text_in_section' | 'link_target_exists' | 'element_exists' | 'unchanged' | 'safe_markup' | 'section_theme'
+export type CheckKind = 'text_in_section' | 'link_target_exists' | 'element_exists' | 'unchanged' | 'safe_markup' | 'section_theme' | 'hero_media'
 export const heroThemes = ['green', 'blue', 'rose', 'amber', 'plum', 'classic'] as const
 
-export interface Expect { row?: string; value?: string; forbid?: string; href?: string; label?: string; rows?: string[]; theme?: typeof heroThemes[number] }
+export interface Attachment {
+  id: string; name: string; kind: 'image' | 'video' | 'file'; mime: string
+  size: number; url: string; generated?: boolean
+}
+export interface Expect {
+  row?: string; value?: string; forbid?: string; href?: string; label?: string; rows?: string[]
+  theme?: typeof heroThemes[number]; mediaId?: string; mediaKind?: 'image' | 'video' | 'illustration' | 'original'
+}
 export interface Restore { version: number; field: string; mode: 'undo' | 'redo' | 'restore' }
 export interface Task { id: string; text: string; section: 'hours' | 'hero'; label: string; expectation: Expect & { kind: CheckKind }; restore?: Restore }
 export interface Check {
@@ -21,7 +28,7 @@ export interface Version {
 }
 export interface Comment {
   id: string; version: number; section: SectionId; row: string | null; text: string; by: string; at: string
-  status: 'open' | 'dispatched' | 'resolved'; resolvedIn?: number; needsHuman?: string
+  status: 'open' | 'dispatched' | 'resolved'; resolvedIn?: number; needsHuman?: string; attachment?: Attachment
 }
 export interface Activity {
   at: string; agent: 'Planner' | 'Builder' | 'Argus' | 'Fixer' | 'Client' | 'Lead' | 'System'
@@ -34,7 +41,7 @@ export interface Plan {
 export interface Room {
   id: string; venue: string; clientName: string; leadName: string; model: string
   waitingOn: 'client' | 'lead' | 'agents' | 'nobody'; building: boolean; current: number
-  brief: { text: string; by: string; at: string } | null
+  brief: { text: string; by: string; at: string; attachment?: Attachment } | null
   plannerReply?: { text: string; source: string; kind: 'clarify' | 'error'; forComment?: string | null } | null
   versions: Version[]; plan: Plan | null; checks: Check[]; comments: Comment[]
   approvals: { version: number; by: string; at: string }[]; activity: Activity[]
@@ -42,12 +49,12 @@ export interface Room {
 }
 
 export type Action =
-  | { type: 'request'; text: string }
+  | { type: 'request'; text: string; attachmentId?: string }
   | { type: 'edit_plan'; taskId: string; value: string }
   | { type: 'approve_plan'; reviewer?: string }
-  | { type: 'comment'; version: number; section: SectionId; row?: string | null; text: string }
-  | { type: 'edit_comment'; commentId: string; text: string }
-  | { type: 'dispatch_comment'; commentId: string; seenText: string }
+  | { type: 'comment'; version: number; section: SectionId; row?: string | null; text: string; attachmentId?: string }
+  | { type: 'edit_comment'; commentId: string; text: string; attachmentId?: string | null }
+  | { type: 'dispatch_comment'; commentId: string; seenText: string; seenAttachmentId: string | null }
   | { type: 'approve_version'; version: number }
   | { type: 'retry' }
   | { type: 'reset' }
@@ -55,6 +62,22 @@ export type Action =
 // '' when the room server serves the built app, or when Vite proxies /room (see vite.config.ts).
 export const BASE: string = import.meta.env.VITE_ROOM_URL ?? ''
 export const ROOM = 'cafe'
+
+/** Generation is a separate, explicit action. Uploads send just the file bytes to this room. */
+export async function createAttachment(input: File | string, signal: AbortSignal): Promise<Attachment> {
+  const generate = typeof input === 'string'
+  const path = generate ? 'generate' : `uploads?name=${encodeURIComponent(input.name)}`
+  const response = await fetch(`${BASE}/room/${ROOM}/${path}`, {
+    method: 'POST', signal,
+    headers: { 'content-type': generate ? 'application/json' : input.type },
+    body: generate ? JSON.stringify({ type: 'generate', text: input }) : input,
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok || !data?.id || !data.url) {
+    throw new Error(data?.error || (generate ? 'Couldn’t generate the illustration.' : 'Upload failed. Try again.'))
+  }
+  return data
+}
 
 export const whoFromUrl = (): Who =>
   new URLSearchParams(location.search).get('as') === 'client' ? 'client' : 'lead'
@@ -99,6 +122,10 @@ export function checkLabel(c: Check): string {
   }
   if (c.kind === 'text_in_section') return `${c.expect.row} hours · ${c.expect.value}`
   if (c.kind === 'section_theme' && c.expect.theme) return `Hero theme · ${c.expect.theme}`
+  if (c.kind === 'hero_media' && c.expect.mediaKind) {
+    const labels = { image: 'Photo', video: 'Video', illustration: 'Grok illustration', original: 'Original image' }
+    return `Hero background · ${labels[c.expect.mediaKind]}`
+  }
   if (c.kind === 'link_target_exists') {
     const target = c.expect.href?.replace(/^#/, '')
     if (!target) return c.label

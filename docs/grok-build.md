@@ -29,7 +29,7 @@ The [browser test](../frontend/tests/sharing.mjs) delays a third browser’s v1 
 
 ## Later integration and verification
 
-The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **53 tests**, including the signed-off page, hero theme, pin revision and retry cases. The isolated smoke test also passed with the offline template.
+The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **63 tests**, including file validation, video seeking, attachment privacy, version memory, sign-off and retry cases. The isolated smoke test also passed with the offline template.
 
 To reproduce from the repository root, follow the [build instructions](../README.md#run-it-locally) and run these commands with Google Chrome installed.
 
@@ -51,6 +51,7 @@ On 18 December we ran the full café flow with **Auto** through the SDK. Both th
 | --- | --- |
 | First build | Sunday changed from closed to 09:00–14:00, with a working reservation link. Four checks passed. |
 | Version memory | After a green theme and a button rename, Grok Build identified the earlier classic background. Dispatch restored that field from v1 while preserving the new button. In an isolated room, a redo after a server restart reproduced v3 exactly. |
+| Client media | In an isolated room, the live Grok Build Planner accepted a photo added to an unchanged banner pin. All six checks passed. In a separate request it applied an illustration generated from a café exterior description. The room validated the geometry and kept the files local. |
 | Banner pin | In a separate live run, Grok Build interpreted a green color request on the hero. The local theme renderer applied the palette. Argus passed all five checks and the earlier sign-off stayed on v1. |
 | Pinned correction | Sunday changed to 09:00–16:00. C3 replaced C1. The booking link, protected content and markup checks stayed green. |
 | Late approval | The server rejected v1 with HTTP 409, returned v2 and left approvals empty. The client then approved v2. |

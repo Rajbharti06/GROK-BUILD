@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { heroMedia } from './media.mjs';
+import { getUpload, storeUpload } from './uploads.mjs';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { heroTheme, setHeroTheme } from './theme.mjs';
@@ -379,6 +381,82 @@ test('ambiguous, nonexistent and mismatched restores cannot apply a guessed valu
   assert.equal(room.state.plan, null);
   assert.equal(room.state.current, 2);
   assert.equal(heroTheme(room.html(2)), 'green');
+});
+
+const tinyPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+test('a photo completes an unchanged pin only after review, with no file details in model prompts', async (t) => {
+  const calls = provider(t, [
+    { tasks: [sundayTask] }, // A stray suggestion cannot resolve a pin with a missing photo.
+    { useAttachment: true, mediaId: 'b'.repeat(32) },
+    { restore: true, tasks: [] },
+  ]);
+  const room = fresh(t);
+  const text = 'I want this to be a photo of my cafe from outside';
+  const send = { type: 'dispatch_comment', commentId: 'K1', seenText: text };
+  await act(room, { type: 'comment', version: 0, section: 'hero', text });
+  await act(room, send);
+  const pin = room.state.comments[0];
+  assert.match(pin.needsHuman, /Upload.*Generate illustration/);
+  assert.equal(room.state.current, 0);
+  const photo = storeUpload(room.dir, 'private-outside.png', 'image/png', tinyPhoto);
+  const save = { type: 'edit_comment', commentId: pin.id, text, attachmentId: photo.id };
+  await assert.rejects(act(room, { ...save, attachmentId: '../missing' }), { status: 400 });
+  await act(room, save);
+  assert.equal(pin.text, text);
+  assert.equal(pin.needsHuman, undefined);
+  await assert.rejects(act(room, { ...send, seenAttachmentId: null }), conflict);
+  await act(room, { ...send, seenAttachmentId: photo.id });
+  assert.equal(pin.status, 'resolved');
+  assert.equal(heroMedia(room.html(1)).mediaId, photo.id);
+  await build(room, 'Undo the photo');
+  assert.equal(room.html(2), room.html(0));
+  const prompts = calls.mock.calls.map((call) => call.arguments[1].body).join(' ');
+  assert.match(prompts, /Local attachment: image/);
+  for (const privateValue of [photo.id, photo.name, tinyPhoto.toString('base64'), '/room/cafe/uploads/']) {
+    assert.equal(prompts.includes(privateValue), false);
+  }
+});
+
+test('photo, video and original banner survive restarts, content edits and scoped undo and redo', async (t) => {
+  const room = fresh(t);
+  const photo = storeUpload(room.dir, 'shop.png', 'image/png', tinyPhoto);
+  const video = storeUpload(room.dir, 'tour.mp4', 'video/mp4',
+    Buffer.from('000000186674797069736f6d0000020069736f6d69736f32', 'hex'));
+  await build(room, 'Make the banner green');
+  for (const item of [photo, video]) {
+    await act(room, { type: 'request', attachmentId: item.id });
+    await act(room, { type: 'approve_plan' });
+    assert.equal(heroMedia(room.html(room.state.current)).mediaId, item.id);
+  }
+  await build(room, 'Open Sundays 10:00 to 16:00');
+  const again = new Room('cafe', dirname(room.dir));
+  await build(again, 'Bring back the previous background');
+  assert.equal(heroMedia(again.html(5)).mediaId, photo.id);
+  assert.equal(again.row(5, 'Sunday'), '10:00–16:00');
+  assert.equal(heroTheme(again.html(5)), 'green');
+  await build(again, 'Redo the background');
+  assert.equal(again.html(6), room.html(4));
+  await build(again, 'Restore the original picture');
+  assert.equal(heroMedia(again.html(7)).mediaKind, 'original');
+  assert.equal(heroTheme(again.html(7)), 'green');
+  assert.equal(again.state.checks.filter((c) => c.kind === 'hero_media' && !c.supersededBy).length, 1);
+});
+
+test('illustration generation requires live mode and remains a draft until the client submits it', async (t) => {
+  const room = fresh(t);
+  const request = { text: 'Draw a small cafe with a red awning' };
+  await assert.rejects(room.generate(request), { status: 503 });
+  provider(t, [{ background: '#ffbbcc', shapes: Array(6).fill(['rect', '#001122', 1, 2, 20, 40]) }]);
+  const before = room.snapshot();
+  const draft = await room.generate(request);
+  assert.equal(draft.generated, true);
+  assert.equal(draft.mime, 'image/svg+xml');
+  assert.deepEqual(getUpload(room.dir, draft.id), draft);
+  assert.deepEqual(room.snapshot(), before);
+  await assert.rejects(room.generate(request), { status: 502 });
+  assert.equal(room.generating, false);
+  assert.deepEqual(room.snapshot(), before);
 });
 
 test('a live greeting keeps the client in control and the next request clears the reply', async (t) => {

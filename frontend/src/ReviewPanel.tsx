@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, History, ListChecks, LoaderCircle, MapPin, MessageSquare, Pencil, RotateCw, Send } from 'lucide-react'
 import { checkLabel, heroThemes, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
+import { AttachmentPicker, AttachmentPreview, useAttachment } from './Attachments'
 import './review.css'
 
 type Controls = {
@@ -44,31 +45,44 @@ function PlannerMessage({ reply }: { reply: NonNullable<Room['plannerReply']> })
   )
 }
 
-function RequestBox({ busy, onAction, reply, hasHistory }: Controls & { reply: Room['plannerReply']; hasHistory: boolean }) {
+function RequestBox({ busy, onAction, reply, room }: Controls & { reply: Room['plannerReply']; room: Room }) {
   const [text, setText] = useState('')
+  const draft = useAttachment()
+  const blocked = busy || !!draft.progress
+  // A request awaiting a file already has a description. Keep it available
+  // for generation or attachment without making a blank resubmit possible.
+  const prior = reply?.kind === 'clarify' && !room.brief?.attachment && /upload|attach/i.test(reply.text)
+    ? room.brief?.text || '' : ''
+  const caption = draft.caption(text.trim() || (draft.item ? prior : ''))
+  const hasHistory = room.checks.some((c) => c.kind === 'section_theme' || c.kind === 'hero_media')
   return (
     <form className="request-box" onSubmit={async (e) => {
       e.preventDefault()
-      if (text.trim() && await onAction({ type: 'request', text: text.trim() })) setText('')
+      if (blocked || !caption) return
+      if (await draft.send((attachmentId) => onAction({ type: 'request', text: caption, attachmentId }))) {
+        setText('')
+        draft.reset()
+      }
     }}>
       <label htmlFor="request"><MessageSquare size={17} /> Ask for a change</label>
       <div className="composer">
-        <textarea id="request" rows={3} placeholder={hasHistory
+        <textarea id="request" rows={3} placeholder={prior || draft.caption('') || (hasHistory
           ? 'Try “bring back the previous background” or “redo the background”'
-          : 'Describe new hours or a reservation button…'}
-          value={text} maxLength={600} disabled={busy} onChange={(e) => setText(e.target.value)}
+          : 'Describe new hours or a reservation button…')}
+          value={text} maxLength={600} disabled={blocked} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
               if (!e.repeat) e.currentTarget.form?.requestSubmit()
             }
           }} />
+        <AttachmentPicker draft={draft} text={text.trim() || prior} disabled={busy} hero model={room.model} />
         <div className="request-actions">
-          {!text.trim() && <button className="use-example" type="button" disabled={busy} onClick={(event) => {
+          {!text.trim() && !draft.item && !prior && <button className="use-example" type="button" disabled={blocked} onClick={(event) => {
             setText(example)
             event.currentTarget.form?.querySelector('textarea')?.focus()
           }}>Use example</button>}
-          <button className="btn primary" disabled={!text.trim() || busy}>Send request <ArrowUp size={15} /></button>
+          <button className="btn primary" disabled={!caption || blocked}>Send request <ArrowUp size={15} /></button>
         </div>
       </div>
       {reply && <PlannerMessage reply={reply} />}
@@ -227,19 +241,24 @@ function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'o
   )
 }
 
-function PinRevision({ pin, busy, onAction }: Controls & { pin: Comment }) {
+function PinRevision({ pin, busy, onAction, model }: Controls & { pin: Comment; model: string }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(pin.text)
+  const draft = useAttachment(pin.attachment)
+  const blocked = busy || !!draft.progress
+  const caption = draft.caption(text, pin.section === 'hero')
   const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
-  const unchanged = !text.trim() || normalize(text) === normalize(pin.text)
+  const unchanged = !caption || (!draft.changed && normalize(caption) === normalize(pin.text))
 
   function cancel() {
+    draft.reset()
     setText(pin.text)
     setEditing(false)
   }
 
   return (
     <>
+      {!editing && pin.attachment && <AttachmentPreview item={pin.attachment} />}
       <div className="pin-reason" role="status">
         <p>{pin.needsHuman}</p>
         <strong>Revise this pin before sending it again.</strong>
@@ -247,18 +266,21 @@ function PinRevision({ pin, busy, onAction }: Controls & { pin: Comment }) {
       {editing ? (
         <form className="pin-revision" onSubmit={async (event) => {
           event.preventDefault()
-          if (!busy && !unchanged && await onAction({ type: 'edit_comment', commentId: pin.id, text: text.trim() })) {
-            setEditing(false)
-          }
+          if (blocked || unchanged) return
+          if (await draft.send((id) => onAction({
+            type: 'edit_comment', commentId: pin.id, text: caption, attachmentId: draft.changed ? id ?? null : undefined,
+          }))) setEditing(false)
         }}>
           <label htmlFor={`revise-${pin.id}`}>Revise pin {pin.id}</label>
-          <textarea id={`revise-${pin.id}`} autoFocus rows={3} maxLength={400} value={text} disabled={busy}
+          <textarea id={`revise-${pin.id}`} autoFocus rows={3} maxLength={400} value={text} disabled={blocked}
+            placeholder={draft.caption('', pin.section === 'hero')}
             onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => { if (!busy && event.key === 'Escape') cancel() }} />
-          {pin.section === 'hero' && <p className="hint">Available hero themes include {heroThemes.join(', ')}.</p>}
+            onKeyDown={(event) => { if (!blocked && event.key === 'Escape') cancel() }} />
+          <AttachmentPicker draft={draft} text={text} disabled={busy} hero={pin.section === 'hero'} model={model} />
+          {pin.section === 'hero' && !draft.item && !/upload|attach/i.test(pin.needsHuman || '') && <p className="hint">Available hero themes include {heroThemes.join(', ')}.</p>}
           <div className="revision-actions">
-            <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
-            <button className="btn primary" disabled={busy || unchanged}>Save revision</button>
+            <button type="button" className="btn" disabled={blocked} onClick={cancel}>Cancel</button>
+            <button className="btn primary" disabled={blocked || unchanged}>Save revision</button>
           </div>
         </form>
       ) : (
@@ -287,10 +309,13 @@ function Pins({ room, who, onSelect, busy, onAction }: Props) {
             </span>
             <span>{pin.text}</span>
           </button>
+          {pin.attachment && !(pin.status === 'open' && pin.needsHuman) && <AttachmentPreview item={pin.attachment} />}
           {pin.status === 'open' && (pin.needsHuman
-            ? <PinRevision key={pin.text} pin={pin} busy={busy} onAction={onAction} />
+            ? <PinRevision key={pin.text} pin={pin} busy={busy} onAction={onAction} model={room.model} />
             : who === 'lead' && <button className="btn primary" disabled={busy}
-                onClick={() => onAction({ type: 'dispatch_comment', commentId: pin.id, seenText: pin.text })}>
+                onClick={() => onAction({
+                  type: 'dispatch_comment', commentId: pin.id, seenText: pin.text, seenAttachmentId: pin.attachment?.id ?? null,
+                })}>
                 <Send size={14} />Send to agents
               </button>)}
         </article>
@@ -315,10 +340,11 @@ export function ReviewPanel(props: Props) {
     <aside className="review-panel" aria-label="Review" data-built={room.current > 0}>
       {!room.building && !reply && warning && <p className="warning" role="status">{warning}</p>}
       {open && <Pins {...props} busy={blocked} />}
-      {who === 'client' && <RequestBox busy={blocked} onAction={onAction} reply={reply} hasHistory={room.checks.some((c) => c.kind === 'section_theme')} />}
+      {who === 'client' && <RequestBox busy={blocked} onAction={onAction} reply={reply} room={room} />}
       {(who === 'lead' || room.brief) && <section className="brief">
         <h2><MessageSquare size={16} /> Client brief {room.brief && <small>{room.brief.by}</small>}</h2>
         {room.brief ? <p>{room.brief.text}</p> : <p className="hint">Waiting for the client to request a change.</p>}
+        {room.brief?.attachment && <AttachmentPreview item={room.brief.attachment} />}
         {who === 'lead' && reply && <PlannerMessage reply={reply} />}
       </section>}
       {!reply && <PlanReview {...props} busy={blocked} />}

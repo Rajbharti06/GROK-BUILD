@@ -3,6 +3,7 @@
 import { safeMarkup } from './checks.mjs';
 import { getSection, normalizeHours, rowText, textOf } from './html.mjs';
 import { redact } from './redact.mjs';
+import { heroMedia, mediaValue } from './media.mjs';
 import { heroTheme } from './theme.mjs';
 import { findInstructions } from './untrusted.mjs';
 
@@ -16,7 +17,7 @@ function snapshot(html) {
   const hours = /^closed$/i.test(sunday) ? 'Closed' : normalizeHours(sunday);
   const theme = heroTheme(html);
   if (!hours || !theme) return null;
-  const values = { 'Hero theme': theme, 'Booking link': null, 'Menu link': null, 'Hours link': null, 'Sunday hours': hours };
+  const values = { 'Hero theme': theme, 'Hero media': mediaValue(heroMedia(html)), 'Booking link': null, 'Menu link': null, 'Hours link': null, 'Sunday hours': hours };
   for (const match of hero.matchAll(/<a\s+href\s*=\s*["']#(booking|menu|hours)["']\s*>([\s\S]*?)<\/a>/gi)) {
     const field = links[match[1]];
     const label = textOf(match[2]);

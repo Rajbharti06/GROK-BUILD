@@ -2,6 +2,7 @@
 import { AgentError, agentSource, allowOfflineOrThrow, askJSON } from '../llm.mjs';
 import { wrapUntrusted } from '../untrusted.mjs';
 import { EDITABLE, getSection, normTime, rowText, setSection, textOf } from '../html.mjs';
+import { heroMedia, setHeroMedia, stripMedia } from '../media.mjs';
 import { HERO_THEMES, setHeroTheme } from '../theme.mjs';
 import { redact } from '../redact.mjs';
 
@@ -49,7 +50,8 @@ export function applyValues(html, checks) {
       out = setSection(out, section, sec + '<p>' + escapeText(e.label) + '</p>');
     }
   }
-  return renderTheme(out, checks);
+  const media = checks.find((c) => c.kind === 'hero_media');
+  return renderTheme(media ? setHeroMedia(out, media.expect) : out, checks);
 }
 
 export const templateBuild = applyValues;
@@ -80,6 +82,17 @@ export function applySections(html, sections, allowed = EDITABLE, allowHeroText 
 export async function build({ html, tasks, checks, comments = [], budget }) {
   if (tasks?.length && tasks.every((t) => t.restore)) {
     return { html: applyValues(html, checks), source: 'version history', touched: [...new Set(checks.map((c) => c.section))] };
+  }
+  // A content edit never receives the video node. Apply the validated asset
+  // separately so content changes preserve it and cannot invent file URLs.
+  const media = checks.find((c) => c.kind === 'hero_media');
+  if (media || html !== stripMedia(html)) {
+    const rest = checks.filter((c) => c.kind !== 'hero_media');
+    const chosen = media?.expect ?? heroMedia(html);
+    if (!rest.length) return { html: setHeroMedia(html, chosen), source: 'media renderer', touched: ['hero'] };
+    const result = await build({ html: stripMedia(html), tasks: tasks.filter((t) => t.expectation?.kind !== 'hero_media'),
+      checks: rest, comments, budget });
+    return { ...result, html: setHeroMedia(result.html, chosen), touched: media ? [...new Set([...result.touched, 'hero'])] : result.touched };
   }
   const content = checks.filter((c) => c.kind !== 'section_theme');
   if (!content.length && checks.length) {

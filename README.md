@@ -40,9 +40,15 @@ Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view
 
 If the Planner needs more detail or cannot support a pin, the reason stays on that pin. Either person can select **Revise pin** and **Save revision**. The lead can then review the new wording and send it.
 
+**Use your own café photo or video.** Choose **Attach file** in a request, a new pin or **Revise pin**. Select a JPEG, PNG, WebP, MP4 or WebM, then check the preview. For a banner request, the lead reviews the file and chooses **Approve & build**. On a banner pin the lead chooses **Send to agents** once. If Dispatch asks for a missing photo, attach it and choose **Save revision** without retyping the pin. Videos use the browser’s codecs and playback controls. Files attached to other sections and PDF or TXT documents are references for the lead.
+
+**Generate a concept.** With live Grok connected, describe a scene like `Our café from outside with a striped awning and outdoor tables` and choose **Generate illustration**. This uses credits. Grok supplies vector shapes for an illustration. You can inspect or remove the draft before sending it. Upload your own file for an actual photo or video.
+
+**Storage and sharing.** The server stores one file per message, up to 25 MiB each and 100 files or 100 MiB per room, including generated drafts. Anyone with access to the room can view shared files. The agents receive the text and file type. File contents, names and upload URLs stay on the room server. **Reset demo** deletes the uploads along with the versions.
+
 **Undo a specific edit.** After a color change, rename the reservation button or change the hours. Pin the banner and ask `Bring back the previous background`. Dispatch finds the last different theme, keeps the newer text and hours, and creates a new checked version. The **View v…** button under Checks opens the source. Try `Redo the background` or `Use the background from v1` from the client request box.
 
-Memory belongs to this room. It comes from saved pages and survives a restart. Undo and redo track the hero theme, Sunday hours and existing booking, menu and hours link labels separately. Name one field at a time. Removing a link needs a human. The Planner receives up to 16 recent field changes, up to three clarification exchanges from the same pin or request and the verified restore target when available. Resetting the demo clears that history.
+Memory belongs to this room. It comes from saved pages and survives a restart. Undo and redo track the banner media, hero theme, Sunday hours and existing booking, menu and hours link labels separately. Name one field at a time. Removing a link needs a human. The Planner receives up to 16 recent field changes, up to three clarification exchanges from the same pin or request and the verified restore target when available. Resetting the demo clears that history.
 
 **Try a blocked change.** In the offline demo, request `Open Monday from 07:00 to 15:00` and approve the plan. The protected weekday check fails. The previous page and its passing checks stay intact.
 
@@ -68,7 +74,7 @@ Restart the room server. The header shows the selected mode. **Activity** record
 
 ## Scope and trust
 
-- **Offline** supports Sunday hours, a reservation link and hero themes. Unsupported changes go to a human. The sandboxed preview takes no bookings.
+- **Offline** supports Sunday hours, a reservation link, hero themes and simple banner uploads. Generating illustrations requires live Grok. Unsupported changes go to a human. The sandboxed preview takes no bookings.
 - **Usage** · Live calls send relevant requests and page content to the configured provider and can consume credits. The per-run and daily spending checks are local estimates. They do not enforce a provider billing cap.
 - **Local use** · Roles have no authentication. Keep the server on loopback with sample data. The room persists in `data/cafe/`. **Reset demo** replaces the shared project. Set `ROOM_DATA_DIR` to a separate directory for an independent demo.
 

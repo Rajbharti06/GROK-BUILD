@@ -38,15 +38,18 @@
     <div id="clientPanel" class="hidden">
       <div class="card">
         <h3><label for="requestText">Ask for a change</label></h3>
-        <textarea id="requestText" rows="3">Open Sundays from 09:00 to 14:00 and add a Reserve a table button that takes visitors to our booking section.</textarea>
+        <textarea id="requestText" rows="3" maxlength="600" placeholder="Describe the change or attach a banner image.">Open Sundays from 09:00 to 14:00 and add a Reserve a table button that takes visitors to our booking section.</textarea>
+        <div id="requestFiles"></div>
         <button id="sendRequest" class="primary">Send to the team</button>
+        <div id="sharedFile"></div>
       </div>
       <div class="card">
         <h3><label for="commentText">Comment on <span id="commentVersion">this version</span></label></h3>
         <div class="row">
           <select id="commentTarget" aria-label="Comment location"></select>
         </div>
-        <textarea id="commentText" rows="2" placeholder="e.g. Close at 16:00 instead."></textarea>
+        <textarea id="commentText" rows="2" maxlength="400" placeholder="e.g. Close at 16:00 instead."></textarea>
+        <div id="commentFiles"></div>
         <button id="sendComment">Leave comment</button>
       </div>
     </div>

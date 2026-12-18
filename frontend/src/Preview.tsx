@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ChevronDown, Columns2, MapPin, Monitor, Smartphone, X } from 'lucide-react'
 import { versionHtml, type Action, type Comment, type Room, type Version } from './api'
 import { pinTarget } from './pin'
+import { AttachmentPicker, AttachmentPreview, useAttachment } from './Attachments'
 import './preview.css'
 
 type Props = {
@@ -176,9 +177,49 @@ function anchor(frame: HTMLIFrameElement, pin: Comment) {
   ) ?? section
 }
 
-function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin }: PinProps & { frame: HTMLIFrameElement }) {
-  const [draft, setDraft] = useState<Target | null>(null)
+function PinEditor({ target, room, version, onAction, busy, cancel }: PinProps & { target: Target }) {
   const [text, setText] = useState('')
+  const draft = useAttachment()
+  const hero = target.section === 'hero'
+  const history = hero && room.checks.some((c) => c.kind === 'section_theme' || c.kind === 'hero_media')
+  const caption = draft.caption(text, hero)
+  const blocked = busy || !!draft.progress
+  return (
+    <form className="pv-card" onSubmit={async (event) => {
+      event.preventDefault()
+      if (blocked || !caption) return
+      if (await draft.send((attachmentId) => onAction({
+        type: 'comment', version: version.n, section: target.section, row: target.row, text: caption, attachmentId,
+      }))) cancel()
+    }}>
+      <div className="pv-card-title">
+        <MapPin size={15} />
+        <strong>v{version.n} · {target.row || target.section}</strong>
+        <button type="button" aria-label="Cancel pin" onClick={cancel}><X size={16} /></button>
+      </div>
+      <textarea
+        autoFocus
+        aria-label="Pin comment"
+        placeholder={draft.caption('', hero) || (history
+          ? 'Try “bring back the previous background” or “redo the background”'
+          : 'What should change here?')}
+        value={text}
+        disabled={blocked}
+        onChange={(event) => setText(event.target.value)}
+        maxLength={400}
+        rows={history && !draft.item ? 3 : 2}
+      />
+      <AttachmentPicker draft={draft} text={text} disabled={busy} hero={hero} model={room.model} />
+      <div className="pv-pin-actions">
+        <button className="pv-post" disabled={blocked || !caption}>Post pin</button>
+      </div>
+    </form>
+  )
+}
+
+function Pins(props: PinProps & { frame: HTMLIFrameElement }) {
+  const { frame, room, version, placing, cancel, focusPin } = props
+  const [draft, setDraft] = useState<Target | null>(null)
   const [selected, setSelected] = useState<string>()
   const [missed, setMissed] = useState(false)
   const comments = room.comments.filter((pin) => pin.version === version.n)
@@ -190,7 +231,6 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
       frame.closest('.pv-pane')?.scrollIntoView({ block: 'nearest', inline: 'end' })
     }
     setDraft(null)
-    setText('')
     setMissed(false)
   }, [placing, frame])
 
@@ -203,7 +243,7 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
   useEffect(() => {
     if (!placing && !selected) return
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
         setSelected(undefined)
         cancel()
       }
@@ -211,15 +251,6 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [placing, selected, cancel])
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!draft || busy || !text.trim()) return
-    const saved = await onAction({
-      type: 'comment', version: version.n, section: draft.section, row: draft.row, text: text.trim(),
-    })
-    if (saved) cancel()
-  }
 
   function place(event: ReactMouseEvent) {
     const target = pinTarget(frame, event.clientX, event.clientY)
@@ -274,25 +305,7 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
         <>
           <span className="pv-draft" style={{ left: draft.x + '%', top: draft.y + '%' }} />
           <div className="pv-float">
-            <form className="pv-card" onSubmit={submit}>
-              <div className="pv-card-title">
-                <MapPin size={15} />
-                <strong>v{version.n} · {draft.row || draft.section}</strong>
-                <button type="button" aria-label="Cancel pin" onClick={cancel}><X size={16} /></button>
-              </div>
-              <textarea
-                autoFocus
-                aria-label="Pin comment"
-                placeholder={draft.section === 'hero' && room.checks.some((c) => c.kind === 'section_theme')
-                  ? 'Try “bring back the previous background” or “redo the background”'
-                  : 'What should change here?'}
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-                maxLength={400}
-                rows={draft.section === 'hero' && room.current > 0 ? 3 : 2}
-              />
-              <button className="pv-post" disabled={busy || !text.trim()}>Post pin</button>
-            </form>
+            <PinEditor {...props} target={draft} />
           </div>
         </>
       )}
@@ -305,6 +318,7 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
               <button aria-label="Close pin" onClick={() => setSelected(undefined)}><X size={16} /></button>
             </div>
             <p>{active.text}</p>
+            {active.attachment && <AttachmentPreview item={active.attachment} />}
             <small>
               {active.status === 'resolved' ? `resolved in v${active.resolvedIn} ✓`
                 : active.status === 'dispatched' ? 'sent to agents'

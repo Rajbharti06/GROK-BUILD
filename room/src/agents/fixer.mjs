@@ -1,5 +1,6 @@
 // Fixer: one targeted repair. Argus independently checks the resulting candidate.
 import { agentSource, allowOfflineOrThrow, askJSON } from '../llm.mjs';
+import { heroMedia, setHeroMedia, stripMedia } from '../media.mjs';
 import { safeMarkup } from '../checks.mjs';
 import { EDITABLE, getSection } from '../html.mjs';
 import { wrapUntrusted } from '../untrusted.mjs';
@@ -10,6 +11,14 @@ const SYSTEM = 'You are the Fixer in Dispatch. Fix only failed checks in the spe
 export async function fix({ html, parentHtml, failed, ledger, budget }) {
   const parent = parentHtml || html;
   const active = ledger.filter((c) => !c.supersededBy);
+  const media = active.find((c) => c.kind === 'hero_media');
+  if (media && heroMedia(html) && heroMedia(parent)) {
+    const remaining = failed.filter((c) => c.id !== media.id);
+    if (!remaining.length) return { html: setHeroMedia(html, media.expect), source: 'media renderer' };
+    const result = await fix({ html: stripMedia(html), parentHtml: stripMedia(parent), budget, failed: remaining,
+      ledger: active.filter((c) => c.kind !== 'hero_media') });
+    return { ...result, html: setHeroMedia(result.html, media.expect) };
+  }
   const broken = active.filter((c) => failed.some((f) => f.id === c.id));
   // A missing theme also fails the shell comparison. Only ask for a markup
   // repair if a problem remains after restoring the approved palette.

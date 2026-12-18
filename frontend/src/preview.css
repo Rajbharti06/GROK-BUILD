@@ -5,7 +5,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  container: preview / inline-size;
+  container: preview / size;
 }
 .preview-toolbar {
   display: flex;
@@ -239,6 +239,10 @@
 }
 .pv-card {
   width: min(330px, 100%);
+  max-height: calc(100cqh - 122px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--line);
   border-radius: 13px;
   padding: 12px;
@@ -250,6 +254,7 @@
   font-size: 13px;
   pointer-events: auto;
 }
+.pv-pair .pv-card { max-height: calc(100cqh - 149px); }
 .pv-card-title > svg {
   color: var(--orange);
 }
@@ -274,11 +279,24 @@
   border-radius: 8px;
   line-height: 1.4;
 }
+.pv-pin-actions {
+  position: sticky;
+  bottom: -12px;
+  display: flex;
+  justify-content: flex-end;
+  padding-block: 6px 12px;
+  margin-block: -6px -12px;
+  background: white;
+}
 .pv-post {
-  justify-self: end;
   background: var(--orange);
   color: white;
   font-weight: 560;
+}
+@container preview (max-height: 500px) {
+  .pv-card { gap: 7px; scroll-padding-bottom: 48px; }
+  .pv-card .attachment-picker .attachment-image img { max-height: 65px; }
+  .pv-card .attachment-picker video { max-height: 110px; }
 }
 @container preview (max-width: 490px) {
   .preview-toolbar {

@@ -66,6 +66,16 @@ button:disabled { opacity: .4; cursor: default; }
 .task .exp { font: 12px var(--mono); color: var(--text-2); margin-top: 4px; }
 .task input { margin-top: 6px; font-family: var(--mono); }
 .muted { color: var(--text-3); font-size: 12px; }
+.file-picker { margin: 8px 0 0; color: var(--text-2); font-size: 12px; }
+.file-picker input { padding: 6px; margin: 4px 0; }
+.file-picker input::file-selector-button { cursor: pointer; margin-right: 8px; }
+.file-picker button { margin: 4px 6px 0 0; padding: 5px 9px; font-size: 12px; }
+.offline [data-generate] { display: none; }
+.attachment { margin: 8px 0; padding: 8px; border-radius: 8px; background: var(--bg-2); overflow-wrap: anywhere; }
+.attachment img, .attachment video { display: block; width: 100%; max-height: 160px; object-fit: contain; border-radius: 6px; margin-bottom: 6px; background: var(--bg); }
+.attachment a { color: var(--accent-2); font-size: 13px; }
+.attachment small { display: block; color: var(--text-2); }
+.comment summary { cursor: pointer; margin: 6px 0; color: var(--accent-2); }
 .src { font: 11px var(--mono); color: var(--accent); }
 
 .ledger .chk { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed var(--line-2); }

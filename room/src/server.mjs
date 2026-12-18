@@ -1,7 +1,9 @@
 // Dispatch room server: node:http only, no dependencies.
 // Run from the repo root:  node room/src/server.mjs   →  http://localhost:8787
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { MAX_UPLOAD, UploadError, storeUpload, uploadFile, uploadMime } from './uploads.mjs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -32,24 +34,66 @@ function send(res, status, body, headers = {}) {
   res.end(isJson ? JSON.stringify(body) : body);
 }
 
-async function readJson(req) {
-  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    throw new HttpError(415, 'Expected application/json');
-  }
+async function readBody(req, limit) {
+  const tooLarge = () => new HttpError(413, limit === MAX_UPLOAD ? 'Each file must be at most 25 MiB.' : 'Body too large');
+  if (Number(req.headers['content-length']) > limit) throw tooLarge();
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 20000) throw new HttpError(413, 'Body too large');
+    if (size > limit) throw tooLarge();
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks, size);
+}
+
+async function readJson(req) {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    throw new HttpError(415, 'Expected application/json');
+  }
+  const bytes = await readBody(req, 20000);
   let body;
-  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  try { body = JSON.parse(bytes.toString('utf8')); }
   catch { throw new HttpError(400, 'Invalid JSON'); }
   if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.type !== 'string') {
     throw new HttpError(400, 'Expected a room action');
   }
   return body;
+}
+
+// Single byte ranges are sufficient for video scrubbing, including open ends and suffixes.
+function byteRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header);
+  if (!match || (!match[1] && !match[2])) return null;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  return start <= end ? { start, end } : null;
+}
+
+async function serveUpload(req, res, room, id, cors) {
+  const upload = uploadFile(room.dir, id);
+  if (!upload) return send(res, 404, 'No such upload', cors);
+  const { item, file } = upload;
+  const { name, kind, mime, size } = item;
+  const headers = {
+    ...cors, 'content-type': mime, 'cache-control': 'private, no-store',
+    'cross-origin-resource-policy': 'same-origin',
+    'content-security-policy': "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'",
+    'content-disposition': (kind === 'file' ? 'attachment' : 'inline') + "; filename*=UTF-8''" + encodeURIComponent(name),
+  };
+  let range;
+  if (kind === 'video') {
+    headers['accept-ranges'] = 'bytes';
+    if (req.headers.range) {
+      range = byteRange(req.headers.range, size);
+      if (!range) return send(res, 416, '', { ...cors, 'content-range': 'bytes */' + size });
+      headers['content-range'] = 'bytes ' + range.start + '-' + range.end + '/' + size;
+    }
+  }
+  headers['content-length'] = range ? range.end - range.start + 1 : size;
+  res.writeHead(range ? 206 : 200, headers);
+  if (req.method === 'HEAD') return res.end();
+  await pipeline(createReadStream(file, range), res);
 }
 
 function serveFile(res, file, base = WEB, cache = 'no-store') {
@@ -67,7 +111,7 @@ export async function handleRequest(req, res) {
   res.setHeader('x-frame-options', 'SAMEORIGIN');
   const origin = req.headers.origin;
   const cors = origin && ALLOWED_ORIGINS.has(origin) ? { 'access-control-allow-origin': origin, vary: 'origin' } : {};
-  if (req.method === 'OPTIONS') return send(res, 204, '', { ...cors, 'access-control-allow-methods': 'GET,POST', 'access-control-allow-headers': 'content-type' });
+  if (req.method === 'OPTIONS') return send(res, 204, '', { ...cors, 'access-control-allow-methods': 'GET,HEAD,POST', 'access-control-allow-headers': 'content-type,range' });
   try {
     const url = URL.canParse(req.url, 'http://localhost') && new URL(req.url, 'http://localhost');
     if (!url) return send(res, 400, 'Invalid URL');
@@ -89,6 +133,29 @@ export async function handleRequest(req, res) {
     const room = Object.hasOwn(rooms, m[1]) && rooms[m[1]];
     if (!room) return send(res, 404, { error: 'Unknown room' }, cors);
     const rest = m[2] || '';
+    const upload = rest.match(/^\/uploads\/([0-9a-f]{32})$/);
+    if (req.method === 'POST' || upload) {
+      const local = origin && (ALLOWED_ORIGINS.has(origin) || ['http://', 'https://'].some((scheme) => origin === scheme + req.headers.host));
+      if (!local && (origin || req.headers['sec-fetch-site'] === 'cross-site')) {
+        return send(res, 403, { error: 'Open the room on this server before accessing this resource.' });
+      }
+    }
+    if (upload && ['GET', 'HEAD'].includes(req.method)) return await serveUpload(req, res, room, upload[1], cors);
+    if (rest === '/uploads' && req.method === 'POST') {
+      const started = room.state;
+      const mime = uploadMime(req.headers['content-type']);
+      const bytes = await readBody(req, MAX_UPLOAD);
+      if (started !== room.state) throw new HttpError(409, 'The room was reset. Select your file again.');
+      return send(res, 201, storeUpload(room.dir, url.searchParams.get('name'), mime, bytes), cors);
+    }
+    if (rest === '/generate' && req.method === 'POST') {
+      const action = await readJson(req);
+      if (action.type !== 'generate' || typeof action.text !== 'string' || !action.text.trim()) {
+        throw new HttpError(400, 'Describe the illustration to generate.');
+      }
+      const result = await room.generate({ type: 'generate', text: action.text });
+      return send(res, 200, result, cors);
+    }
 
     if (rest === '' && req.method === 'GET') {
       if ((req.headers.accept || '').includes('text/html')) return serveApp(res);
@@ -110,21 +177,19 @@ export async function handleRequest(req, res) {
       // Agent-written HTML is shown with scripts off, even outside the sandboxed iframe.
       return send(res, 200, room.html(n), {
         'content-type': 'text/html; charset=utf-8',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; form-action 'none'",
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; media-src 'self'; form-action 'none'; base-uri 'none'",
         'cache-control': 'no-store',
       });
     }
     if (rest === '/actions' && req.method === 'POST') {
-      if (origin && !ALLOWED_ORIGINS.has(origin) && !['http://', 'https://'].some((scheme) => origin === scheme + req.headers.host)) {
-        return send(res, 403, { error: 'Open the room on this server before making changes.' });
-      }
       const action = await readJson(req);
       await room.act(action);
       return send(res, 200, room.snapshot(), cors);
     }
     return send(res, 404, 'Not found');
   } catch (e) {
-    const status = e instanceof HttpError ? e.status : 500;
+    if (res.headersSent || res.destroyed) return res.destroy();
+    const status = e instanceof HttpError || e instanceof UploadError ? e.status : 500;
     if (status === 500) return send(res, 500, { error: 'Room unavailable. Check storage and retry.' }, cors);
     return send(res, status, { error: e.message, room: e.room ?? null }, cors);
   }
