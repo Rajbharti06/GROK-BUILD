@@ -144,6 +144,84 @@ test('a blocked dispatch can retry without changing the live ledger or resolving
   assert.equal(s.waitingOn, 'lead');
 });
 
+test('discarding a blocked plan restores sign-off of the unchanged version', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  const s = room.state;
+  const good = structuredClone(s.checks);
+  const page = room.html(1);
+  await assert.rejects(act(room, { type: 'discard_plan' }), { status: 400 }); // a built plan is history
+  await act(room, { type: 'request', text: 'Open Monday from 07:00 to 15:00' });
+  const proposed = s.plan.at;
+  await act(room, { type: 'approve_plan' });
+  assert.equal(s.plan.status, 'failed');
+  await assert.rejects(act(room, { type: 'approve_version', version: 1 }), conflict);
+  await assert.rejects(act(room, { type: 'discard_plan', seenPlan: proposed }), conflict);
+  assert.equal(s.plan.status, 'failed');
+  await act(room, { type: 'discard_plan', by: 'Raj' });
+  assert.equal(s.plan, null);
+  assert.equal(s.lastFailure, null);
+  assert.equal(s.waitingOn, 'client');
+  assert.deepEqual(s.checks, good);
+  assert.equal(room.html(1), page);
+  await assert.rejects(act(room, { type: 'retry' }), { status: 400 });
+  const reopened = new Room('cafe', join(room.dir, '..'));
+  assert.equal(reopened.state.plan, null);
+  await act(reopened, { type: 'approve_version', version: 1, by: 'Lena' });
+  assert.deepEqual(reopened.state.approvals.map((a) => a.version), [1]);
+});
+
+test('discarding a proposal builds nothing, and a blocked pin reopens until someone closes it', async (t) => {
+  const room = fresh(t);
+  const s = room.state;
+  await act(room, { type: 'request', text: brief });
+  await act(room, { type: 'discard_plan' });
+  assert.equal(s.current, 0);
+  assert.equal(s.waitingOn, 'client');
+  await build(room);
+  await act(room, { type: 'comment', version: 1, section: 'hours', row: 'Monday', text: 'Open from 07:00 to 15:00' });
+  await act(room, { type: 'dispatch_comment', commentId: 'K1' });
+  await assert.rejects(act(room, { type: 'close_comment', commentId: 'K1' }), conflict); // its plan still stands
+  await act(room, { type: 'discard_plan' });
+  assert.equal(s.comments[0].status, 'open');
+  assert.equal(s.waitingOn, 'lead');
+  await assert.rejects(act(room, { type: 'approve_version', version: 1 }), conflict);
+  await act(room, { type: 'close_comment', commentId: 'K1', by: 'Raj' });
+  await act(room, { type: 'approve_version', version: 1 });
+  assert.equal(s.waitingOn, 'nobody');
+});
+
+test('closing an unsupported pin unblocks sign-off without claiming the change was made', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  const s = room.state;
+  const text = 'Espresso should be 3.50';
+  await act(room, { type: 'comment', version: 1, section: 'menu', text });
+  await act(room, { type: 'dispatch_comment', commentId: 'K1' });
+  const [pin] = s.comments;
+  assert.ok(pin.needsHuman);
+  await assert.rejects(act(room, { type: 'approve_version', version: 1 }), conflict);
+  await assert.rejects(act(room, { type: 'close_comment', commentId: 'K1', seenText: 'Older wording' }), conflict);
+  await assert.rejects(act(room, { type: 'close_comment', commentId: 'K9' }), conflict);
+  assert.equal(pin.status, 'open');
+  await act(room, { type: 'close_comment', commentId: 'K1', seenText: text, by: 'Raj' });
+  assert.equal(pin.status, 'closed');
+  assert.equal(pin.closedBy, 'Raj');
+  assert.equal(pin.resolvedIn, undefined);
+  assert.equal(pin.text, text);
+  assert.equal(s.current, 1);
+  assert.equal(s.waitingOn, 'client');
+  for (const type of ['close_comment', 'edit_comment']) await assert.rejects(act(room, { type, commentId: 'K1', text: 'x' }), conflict);
+  await assert.rejects(act(room, { type: 'dispatch_comment', commentId: 'K1' }), { status: 400 });
+  // Another open pin still holds the sign-off.
+  await act(room, { type: 'comment', version: 1, section: 'hero', text: 'Make it green' });
+  await assert.rejects(act(room, { type: 'approve_version', version: 1 }), conflict);
+  await act(room, { type: 'close_comment', commentId: 'K2', by: 'Lena' });
+  assert.equal(s.activity.at(-1).agent, 'Client');
+  await act(room, { type: 'approve_version', version: 1 });
+  assert.equal(s.waitingOn, 'nobody');
+});
+
 test('unsupported and mixed-scope pins reopen without a partial build or a stale plan to approve', async (t) => {
   const room = fresh(t);
   await act(room, { type: 'request', text: brief });
@@ -384,6 +462,23 @@ test('ambiguous, nonexistent and mismatched restores cannot apply a guessed valu
 });
 
 const tinyPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+test('a delayed close cannot discard a photo added without changing the pin text', async (t) => {
+  const room = fresh(t);
+  const text = 'I want this to be a photo of my cafe from outside';
+  await act(room, { type: 'comment', version: 0, section: 'hero', text });
+  await act(room, { type: 'dispatch_comment', commentId: 'K1' });
+  const close = { type: 'close_comment', commentId: 'K1', seenText: text, seenAttachmentId: null };
+  const photo = storeUpload(room.dir, 'outside.png', 'image/png', tinyPhoto);
+  await act(room, { type: 'edit_comment', commentId: 'K1', text, attachmentId: photo.id });
+  await assert.rejects(act(room, close), conflict);
+  const pin = room.state.comments[0];
+  assert.equal(pin.status, 'open');
+  assert.equal(pin.attachment.id, photo.id);
+  await act(room, { ...close, seenAttachmentId: photo.id });
+  assert.equal(pin.status, 'closed');
+  assert.equal(pin.attachment.id, photo.id);
+});
 
 test('a photo completes an unchanged pin only after review, with no file details in model prompts', async (t) => {
   const calls = provider(t, [

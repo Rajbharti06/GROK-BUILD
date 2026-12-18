@@ -3,8 +3,10 @@
 import { RoomCore, HttpError } from '../../../room/src/core.mjs'
 import seed from '../../../room/seed/site.html?raw'
 import exterior from '../../../docs/cafe-flora/exterior.svg?raw'
+import { imageUrl } from '../images'
 
-const name = 'dispatch-cafe-demo-v1'
+// Local files can share a storage origin. Give each downloaded copy its own room.
+const name = location.protocol === 'file:' ? 'dispatch-hive-v1-' + location.pathname : 'dispatch-cafe-demo-v1'
 const listeners = new Set()
 const events = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(name) : null
 const urls = new Map()
@@ -142,8 +144,9 @@ export function submit(action) {
 export function html(n) {
   const page = visible?.html(n)
   if (!page) throw new Error('Review the latest version.')
-  const base = new URL(import.meta.env.BASE_URL, location.href)
-  return page.replaceAll("url('/images/", "url('" + new URL('images/', base).href)
+  // Keep the original seed paths in stored versions and agent checks.
+  return page.replace(/url\('\/images\/([^']+)'\)/g, (_, file) =>
+    "url('" + new URL(imageUrl(file), location.href).href + "')")
     .replace(/\/room\/cafe\/uploads\/([0-9a-f]{32})/g, (_, id) => urls.get(id) || '')
 }
 

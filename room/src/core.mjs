@@ -155,6 +155,13 @@ export class RoomCore {
     }
   }
 
+  /** Who acts next once nothing is building. Used after a plan or pin is put aside. */
+  nextTurn() {
+    const s = this.state;
+    if (s.plan?.status === 'proposed' || s.plan?.status === 'failed' || s.comments.some((k) => k.status === 'open')) return 'lead';
+    return s.approvals.some((a) => a.version === s.current) ? 'nobody' : 'client';
+  }
+
   // ------------------------------------------------------------ actions
   async act(action) {
     if (typeof action?.type !== 'string') throw new HttpError(400, 'Specify an action.');
@@ -244,6 +251,24 @@ export class RoomCore {
         this.save();
         return;
       }
+      // Put a pin aside without a build. It keeps its text and who closed it,
+      // and is never shown as resolved, because no version includes the change.
+      case 'close_comment': {
+        this.busyGuard();
+        const k = s.comments.find((c) => c.id === action.commentId);
+        // A newly attached photo can be the entire revision, with identical wording.
+        if (!k || k.status !== 'open' || (action.seenText !== undefined && action.seenText !== k.text) ||
+            (action.seenAttachmentId ?? null) !== (k.attachment?.id ?? null)) {
+          throw new HttpError(409, 'This pin has already changed. Review it first.', this.snapshot());
+        }
+        k.status = 'closed';
+        k.closedBy = by || s.leadName;
+        if (s.plannerReply?.forComment === k.id) s.plannerReply = null;
+        s.waitingOn = this.nextTurn();
+        this.log(k.closedBy === s.clientName ? 'Client' : 'Lead', `Closed ${k.id} without a change: "${k.text}"`, 'info', { by: k.closedBy });
+        this.save();
+        return;
+      }
       case 'dispatch_comment': {
         this.busyGuard();
         const k = s.comments.find((c) => c.id === action.commentId && c.status === 'open');
@@ -278,8 +303,8 @@ export class RoomCore {
         // A pin is anchored to the page the client saw. It can only be
         // approved with the later version that actually includes the change.
         // Leave prior approvals idempotent and older, unrelated pins alone.
-        const pending = s.comments.find((k) => k.version === n && k.status !== 'resolved');
-        if (pending) throw new HttpError(409, `${pending.id} is still pending on v${n}. Build the change before approving the new version.`, this.snapshot());
+        const pending = s.comments.find((k) => k.version === n && k.status !== 'resolved' && k.status !== 'closed');
+        if (pending) throw new HttpError(409, `${pending.id} is still pending on v${n}. Build the change or close the pin before approving.`, this.snapshot());
         s.approvals.push({ version: n, by: by || s.clientName, at: new Date().toISOString() });
         s.waitingOn = s.comments.some((k) => k.status === 'open') ? 'lead' : 'nobody';
         this.log('Client', `Approved v${n}${v.forComment ? ' for ' + v.forComment : ''}. This records the decision without publishing.`, 'ok');
@@ -293,6 +318,19 @@ export class RoomCore {
         s.plan.status = 'approved';
         this.log('Lead', 'Retry', 'info');
         this.runBuild();
+        return;
+      }
+      // The candidate ledger is private until a build passes, so dropping the
+      // plan leaves the current version and its checks exactly as they were.
+      case 'discard_plan': {
+        this.planGuard(action);
+        if (s.plan?.status !== 'proposed' && s.plan?.status !== 'failed') throw new HttpError(400, 'There is no plan to discard.');
+        this.log('Lead', `Discarded the plan: ${s.plan.tasks.map((t) => t.text).join(' · ')}. v${s.current} is unchanged.`, 'info', { by: by || s.leadName });
+        s.plan = null;
+        s.lastFailure = null;
+        this.reopenPins(null);
+        s.waitingOn = this.nextTurn();
+        this.save();
         return;
       }
       case 'reset': {

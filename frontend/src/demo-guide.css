@@ -4,9 +4,9 @@
   justify-content: space-between;
   gap: 14px;
   flex: none;
-  padding: 10px clamp(16px, 1.8vw, 34px);
-  background: #fff7f0;
-  border-bottom: 1px solid #f1dfd1;
+  padding: 5px clamp(16px, 1.8vw, 34px);
+  background: #fff8e0;
+  border-bottom: 1px solid #f5e1b4;
   color: #38281f;
   line-height: 1.4;
   font-size: 13px;
@@ -18,39 +18,25 @@
 .demo-copy { gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .demo-copy strong {
   display: block;
-  color: #a43811;
+  color: #81500c;
   font-size: 11.5px;
   font-weight: 660;
   letter-spacing: -.005em;
   margin-bottom: 2px;
 }
 .demo-copy strong span { font-weight: 490; color: #795b47; }
-.demo-step, .demo-step > span {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
 .demo-step {
-  width: 38px;
-  height: 38px;
-  flex: none;
-  color: #dd501e;
-}
-.demo-step[data-complete="true"] { color: #16835d; }
-.demo-step > span {
-  width: 33px;
-  height: 33px;
-  display: flex;
-  align-items: baseline;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  line-height: 33px;
-  color: #44291a;
-  background: #fff7f0;
-  font-weight: 670;
-  font-variant-numeric: tabular-nums;
+  min-width: 31px;
+  min-height: 18px;
+  border-radius: 6px;
+  background: #ffda65;
+  color: #442b07;
+  margin-right: 7px;
+  font-size: 11px;
 }
-.demo-step small { font-size: 10px; font-weight: 530; color: #805946; }
-.demo-step[data-complete="true"] > span { align-items: center; color: inherit; }
 .demo-actions { gap: 8px; flex: none; }
 .demo-actions button {
   justify-content: center;
@@ -62,7 +48,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.demo-actions .demo-next { background: #272321; color: white; }
+.demo-actions .demo-next { background: #36291f; color: white; }
 .demo-actions .demo-next:hover:not(:disabled) { background: #453b35; }
 .demo-actions .demo-switch {
   border: 1px solid #e3cfc0;
@@ -76,7 +62,7 @@
   outline-offset: 3px;
 }
 .app:has(.demo-guide) .ledger:focus { outline-offset: -3px; }
-@media (max-width: 700px) {
+@media (max-width: 770px) {
   .demo-guide {
     flex-direction: column;
     align-items: stretch;

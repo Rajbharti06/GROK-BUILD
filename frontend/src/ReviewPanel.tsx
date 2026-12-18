@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, History, ListChecks, LoaderCircle, MapPin, MessageSquare, Pencil, RotateCw, Send } from 'lucide-react'
+import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, History, ListChecks, MapPin, MessageSquare, Pencil, RotateCw, Send, X } from 'lucide-react'
 import { checkLabel, heroThemes, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
 import { AttachmentPicker, AttachmentPreview, useAttachment } from './Attachments'
+import { Bee, isWorker } from './Hive'
 import './review.css'
 
 type Controls = {
@@ -18,10 +19,10 @@ type Props = Controls & {
 export function ReviewProgress({ room }: { room: Room }) {
   // A new pin can land while a build is running. Keep the active agent in view.
   const latest = [...room.activity].reverse().find((event) =>
-    ['Planner', 'Builder', 'Argus', 'Fixer'].includes(event.agent))
+    isWorker(event.agent))
   return (
     <div className="review-progress" role="status">
-      <LoaderCircle size={16} aria-hidden="true" />
+      <Bee member={latest && isWorker(latest.agent) ? latest.agent : 'Guide'} size={42} />
       <strong>{latest?.agent ?? 'Agents'}</strong>
       <span>{latest?.text ?? 'Working…'}</span>
     </div>
@@ -135,6 +136,8 @@ function ProposedPlan({ plan, busy, onAction }: Controls & { plan: Plan }) {
       <div className="plan-actions">
         {edits.length > 0 && <button className="btn" type="button" disabled={busy || invalid}
           onClick={() => submit(false)}>Save hours</button>}
+        <button className="btn" type="button" disabled={busy}
+          onClick={() => onAction({ type: 'discard_plan' })}>Discard plan</button>
         <button className="btn primary" disabled={busy || invalid}><Check size={16} />Approve &amp; build</button>
       </div>
     </form>
@@ -166,11 +169,14 @@ function PlanReview({ room, who, busy, onAction }: Props) {
           {lastFailure?.checks.length ? lastFailure.checks.map((check) => (
             <p key={check.id}>{check.id} · {check.message}</p>
           )) : <p>See Activity for details.</p>}
-          {!lead && <p>{room.leadName} can retry, or you can send a revised request.</p>}
+          {!lead && <p>{room.leadName} can retry or discard it, or you can send a revised request.</p>}
         </div>
-        {lead && <button className="btn" disabled={busy} onClick={() => onAction({ type: 'retry' })}>
-          <RotateCw size={15} /> Retry
-        </button>}
+        {lead && <div className="plan-actions">
+          <button className="btn" disabled={busy} onClick={() => onAction({ type: 'retry' })}>
+            <RotateCw size={15} /> Retry
+          </button>
+          <button className="btn" disabled={busy} onClick={() => onAction({ type: 'discard_plan' })}>Discard plan</button>
+        </div>}
       </>}
     </section>
   )
@@ -241,7 +247,20 @@ function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'o
   )
 }
 
-function PinRevision({ pin, busy, onAction, model }: Controls & { pin: Comment; model: string }) {
+/** Puts a pin aside without a build, so it no longer holds up the sign-off. */
+function ClosePin({ pin, who, busy, onAction }: Controls & { pin: Comment; who: Who }) {
+  return (
+    <button type="button" className="btn" disabled={busy}
+      title="Closes this pin without changing the page"
+      onClick={() => onAction({
+        type: 'close_comment', commentId: pin.id, seenText: pin.text, seenAttachmentId: pin.attachment?.id ?? null,
+      })}>
+      <X size={14} />{who === 'lead' ? 'Won’t do' : 'Withdraw pin'}
+    </button>
+  )
+}
+
+function PinRevision({ pin, who, busy, onAction, model }: Controls & { pin: Comment; who: Who; model: string }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(pin.text)
   const draft = useAttachment(pin.attachment)
@@ -261,7 +280,7 @@ function PinRevision({ pin, busy, onAction, model }: Controls & { pin: Comment; 
       {!editing && pin.attachment && <AttachmentPreview item={pin.attachment} />}
       <div className="pin-reason" role="status">
         <p>{pin.needsHuman}</p>
-        <strong>Revise this pin before sending it again.</strong>
+        <strong>Revise this pin before sending it again, or close it.</strong>
       </div>
       {editing ? (
         <form className="pin-revision" onSubmit={async (event) => {
@@ -284,16 +303,19 @@ function PinRevision({ pin, busy, onAction, model }: Controls & { pin: Comment; 
           </div>
         </form>
       ) : (
-        <button className="btn" disabled={busy} onClick={() => setEditing(true)}>
-          <Pencil size={14} />Revise pin
-        </button>
+        <div className="pin-actions">
+          <ClosePin pin={pin} who={who} busy={busy} onAction={onAction} />
+          <button className="btn" data-revise-pin disabled={busy} onClick={() => setEditing(true)}>
+            <Pencil size={14} />Revise pin
+          </button>
+        </div>
       )}
     </>
   )
 }
 
 function Pins({ room, who, onSelect, busy, onAction }: Props) {
-  const priority = { open: 0, dispatched: 1, resolved: 2 }
+  const priority = { open: 0, dispatched: 1, resolved: 2, closed: 3 }
   const pins = [...room.comments].reverse().sort((a, b) => priority[a.status] - priority[b.status])
   return (
     <section className="feedback">
@@ -305,19 +327,23 @@ function Pins({ room, who, onSelect, busy, onAction }: Props) {
             <span className="pin-meta">
               <strong>{pin.id} · {pin.by}</strong> · v{pin.version} · {pin.row || pin.section}
               <span className={pin.status}>{pin.status === 'resolved' ? `resolved in v${pin.resolvedIn} ✓`
+                : pin.status === 'closed' ? `closed by ${pin.closedBy}`
                 : pin.status === 'dispatched' ? 'sent to agents' : pin.needsHuman ? 'needs revision' : 'open'}</span>
             </span>
             <span>{pin.text}</span>
           </button>
           {pin.attachment && !(pin.status === 'open' && pin.needsHuman) && <AttachmentPreview item={pin.attachment} />}
           {pin.status === 'open' && (pin.needsHuman
-            ? <PinRevision key={pin.text} pin={pin} busy={busy} onAction={onAction} model={room.model} />
-            : who === 'lead' && <button className="btn primary" disabled={busy}
-                onClick={() => onAction({
-                  type: 'dispatch_comment', commentId: pin.id, seenText: pin.text, seenAttachmentId: pin.attachment?.id ?? null,
-                })}>
-                <Send size={14} />Send to agents
-              </button>)}
+            ? <PinRevision key={pin.text} pin={pin} who={who} busy={busy} onAction={onAction} model={room.model} />
+            : <div className="pin-actions">
+                <ClosePin pin={pin} who={who} busy={busy} onAction={onAction} />
+                {who === 'lead' && <button className="btn primary" disabled={busy}
+                  onClick={() => onAction({
+                    type: 'dispatch_comment', commentId: pin.id, seenText: pin.text, seenAttachmentId: pin.attachment?.id ?? null,
+                  })}>
+                  <Send size={14} />Send to agents
+                </button>}
+              </div>)}
         </article>
       ))}
     </section>
@@ -327,7 +353,7 @@ function Pins({ room, who, onSelect, busy, onAction }: Props) {
 export function ReviewPanel(props: Props) {
   const { room, who, onAction, busy } = props
   const blocked = busy || room.building
-  const open = room.comments.some((pin) => pin.status !== 'resolved')
+  const open = room.comments.some((pin) => pin.status === 'open' || pin.status === 'dispatched')
   const pinReply = room.plannerReply?.forComment && room.plannerReply.kind === 'clarify'
   const reply = !room.building && !room.plan && !pinReply ? room.plannerReply : null
   // An entirely out-of-scope request returns a null plan and the reason in the feed.

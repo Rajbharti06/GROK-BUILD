@@ -342,6 +342,7 @@ function Pins(props: PinProps & { frame: HTMLIFrameElement }) {
             {active.attachment && <AttachmentPreview item={active.attachment} />}
             <small>
               {active.status === 'resolved' ? `resolved in v${active.resolvedIn} ✓`
+                : active.status === 'closed' ? `closed by ${active.closedBy}`
                 : active.status === 'dispatched' ? 'sent to agents'
                 : active.needsHuman ? `Revise ${active.id} in Pins to continue.` : 'open'}
             </small>

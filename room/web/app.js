@@ -195,9 +195,9 @@ function checkLine(c, status, plain) {
 }
 
 function pinStep(pin) {
-  if (pin.needsHuman) return 'Revise this pin so the lead can dispatch it.';
+  if (pin.needsHuman) return 'Revise this pin so the lead can dispatch it, or close it.';
   if (R.plan?.forComment === pin.id && R.plan.status === 'failed') {
-    return ROLE === 'lead' ? 'Retry the failed build from the plan.' : 'The lead needs to retry this build.';
+    return ROLE === 'lead' ? 'Retry or discard the failed build from the plan.' : 'The lead needs to retry or discard this build.';
   }
   if (pin.status === 'dispatched') return 'The agents are working on this change.';
   return ROLE === 'lead' ? 'Dispatch this pin to build the change.' : 'The lead needs to dispatch this pin for a new build.';
@@ -211,7 +211,7 @@ function renderSignoff(version) {
   signed.textContent = approval ? 'Approved v' + sel + (included ? ' · Pin ' + included : '') +
     ' · ' + approval.by + ' · ' + fmtTime(approval.at) : '';
 
-  const pending = R.comments.filter((k) => k.version === sel && k.status !== 'resolved');
+  const pending = R.comments.filter((k) => k.version === sel && k.status !== 'resolved' && k.status !== 'closed');
   const guide = $('#pinGuidance');
   guide.classList.toggle('hidden', !pending.length);
   if (pending.length) {
@@ -317,6 +317,7 @@ function render(state) {
 function pinActions(k, withDispatch) {
   if (k.status !== 'open') return '';
   const disabled = R.building ? 'disabled' : '';
+  const close = `<button data-close="${esc(k.id)}" ${disabled}>${ROLE === 'lead' ? 'Won’t do' : 'Withdraw pin'}</button>`;
   if (k.needsHuman) {
     return `<p role="status">${esc(k.needsHuman)} Revise this pin before sending it again.</p>
       <details>
@@ -324,9 +325,9 @@ function pinActions(k, withDispatch) {
         <textarea rows="3" maxlength="400" aria-label="Revise pin ${esc(k.id)}">${esc(k.text)}</textarea>
         ${picker(k.attachment ? 'Replace attached file' : 'Attach to this revision')}
         <button data-revise="${esc(k.id)}" ${disabled}>Save revision</button>
-      </details>`;
+      </details>${close}`;
   }
-  return withDispatch ? `<button class="gold" data-dispatch="${esc(k.id)}" ${disabled}>Dispatch to agents</button>` : '';
+  return (withDispatch ? `<button class="gold" data-dispatch="${esc(k.id)}" ${disabled}>Dispatch to agents</button> ` : '') + close;
 }
 
 function commentsHtml(withDispatch) {
@@ -334,7 +335,7 @@ function commentsHtml(withDispatch) {
     <div class="comment ${esc(k.status)}" data-comment="${esc(k.id)}" tabindex="-1">
       <div>${esc(k.text)}</div>
       ${attachmentHtml(k.attachment)}
-      <div class="meta">${esc(k.id)} · ${esc(k.by)} on v${k.version}${k.row ? ` · ${esc(k.row)} row` : ` · #${esc(k.section)}`} · ${k.status === 'resolved' ? `resolved in v${k.resolvedIn} ✓` : esc(k.status)}</div>
+      <div class="meta">${esc(k.id)} · ${esc(k.by)} on v${k.version}${k.row ? ` · ${esc(k.row)} row` : ` · #${esc(k.section)}`} · ${k.status === 'resolved' ? `resolved in v${k.resolvedIn} ✓` : k.status === 'closed' ? `closed by ${esc(k.closedBy)}` : esc(k.status)}</div>
       ${pinActions(k, withDispatch)}
     </div>`).join('');
 }
@@ -358,10 +359,10 @@ function renderLead() {
         ${p.status === 'proposed' && !t.restore && t.expectation.kind === 'text_in_section' ? `<input data-edit="${esc(t.id)}" aria-label="${esc(t.expectation.row)} hours" value="${esc(t.expectation.value)}" title="Change the hours before approving">` : ''}
       </div>`).join('');
     if (p.status === 'proposed') {
-      plan += `<label class="muted" for="reviewer">Reviewer</label><input id="reviewer" value="${esc(R.clientName)}"><button class="primary" id="approvePlan" ${R.building ? 'disabled' : ''}>Approve &amp; build</button>`;
+      plan += `<label class="muted" for="reviewer">Reviewer</label><input id="reviewer" value="${esc(R.clientName)}"><button class="primary" id="approvePlan" ${R.building ? 'disabled' : ''}>Approve &amp; build</button> <button id="discard" ${R.building ? 'disabled' : ''}>Discard plan</button>`;
     }
     if (p.status === 'failed') {
-      plan += `<p style="color:var(--bad)">Build stopped. ${esc((R.lastFailure?.checks || []).map((c) => `${c.id} ${c.message}`).join('; '))}</p><button class="gold" id="retry">Retry</button>`;
+      plan += `<p style="color:var(--bad)">Build stopped. ${esc((R.lastFailure?.checks || []).map((c) => `${c.id} ${c.message}`).join('; '))}</p><button class="gold" id="retry">Retry</button> <button id="discard">Discard plan</button>`;
     }
   }
   setHTML($('#planCard'), plan);
@@ -392,6 +393,14 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.revise) {
     return submitFileAction(t, 'edit_comment', { commentId: t.dataset.revise });
   }
+  if (t.dataset.close) {
+    t.disabled = true;
+    const pin = R.comments.find((k) => k.id === t.dataset.close);
+    if (!await act('close_comment', {
+      commentId: t.dataset.close, seenText: pin?.text, seenAttachmentId: pin?.attachment?.id ?? null,
+    })) t.disabled = false;
+    return;
+  }
   if (t.dataset.dispatch) {
     t.disabled = true;
     const commentId = t.dataset.dispatch;
@@ -420,6 +429,7 @@ document.addEventListener('click', async (e) => {
       if (!await act('approve_plan', { reviewer }, seen)) t.disabled = false;
       break;
     }
+    case 'discard': t.disabled = true; if (!await act('discard_plan')) t.disabled = false; break;
     case 'retry': t.disabled = true; await act('retry'); break;
     case 'approve': t.disabled = true; await act('approve_version', { version: sel }); break;
     case 'reset': if (confirm('Reset the demo room to the original site?')) await act('reset'); break;

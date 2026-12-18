@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00:00.315 --> 00:00:02.138
+Lena runs Café Flora.
+
+00:00:02.638 --> 00:00:06.777
+Watch Dispatch turn her feedback into a website change she can verify.
+
+00:00:08.193 --> 00:00:12.394
+Meet the hive. Atlas plans, and Nova builds.
+
+00:00:12.774 --> 00:00:16.235
+Echo checks the work, and Fixer handles repairs.
+
+00:00:17.216 --> 00:00:20.194
+Lena wants to open on Sundays from nine to two.
+
+00:00:20.628 --> 00:00:25.149
+She also wants a Reserve a table button, so customers can book ahead.
+
+00:00:26.188 --> 00:00:29.790
+She sends one request. Switch to the lead.
+
+00:00:30.155 --> 00:00:34.256
+The plan splits her message into two tasks, each with a check.
+
+00:00:35.143 --> 00:00:38.354
+The lead approves. Four checks pass.
+
+00:00:38.615 --> 00:00:43.422
+This tour uses local rules. The live server supports Grok Build.
+
+00:00:44.272 --> 00:00:47.969
+Back in the client view, Sunday now reads nine to two.
+
+00:00:48.469 --> 00:00:50.940
+But Lena wants to stay open a little later.
+
+00:00:52.225 --> 00:00:56.366
+She selects Add pin and clicks the Sunday row, right on the page.
+
+00:00:56.822 --> 00:01:02.114
+She types, “Close at four instead.” The pin remembers the context.
+
+00:01:03.168 --> 00:01:06.543
+Once Lena posts the pin, approval pauses.
+
+00:01:06.863 --> 00:01:11.328
+The lead can see exactly which row she means, and which version she saw.
+
+00:01:12.380 --> 00:01:14.602
+The lead sends the pin to the agents.
+
+00:01:15.102 --> 00:01:18.415
+Dispatch updates the closing time and checks version two.
+
+00:01:20.224 --> 00:01:24.939
+Here’s the comparison. Sunday starts at nine on both pages.
+
+00:01:25.391 --> 00:01:31.120
+Closing moves from two to four. The booking link still works and the menu stays the same.
+
+00:01:32.196 --> 00:01:34.596
+Open Activity to follow the handoff.
+
+00:01:34.983 --> 00:01:40.223
+The log shows what the planner proposed, what the builder changed, and what passed.
+
+00:01:41.322 --> 00:01:45.192
+Lena can now review the revised hours and all four passing checks.
+
+00:01:45.692 --> 00:01:49.749
+She approves version two, the exact page she just inspected.
+
+00:01:51.176 --> 00:01:54.114
+The pin lands in Done, with the queen’s seal.
+
+00:01:54.452 --> 00:01:59.300
+Dispatch records Lena’s approval. Publishing stays in human hands.

@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 
 // Exercise the built site under the actual project path. No room server, API, or SPA fallback.
@@ -37,7 +37,8 @@ const server = createServer(async (req, res) => {
 server.listen(0, host)
 await once(server, 'listening')
 const origin = 'http://' + host + ':' + server.address().port
-const site = origin + mount
+const portable = process.argv.includes('--portable')
+const site = portable ? pathToFileURL(resolve(dist, '../.qa/Dispatch-Hive.html')).href : origin + mount
 let browser
 
 async function session(options) {
@@ -133,6 +134,19 @@ try {
   await sunday(page, 0, 'Closed')
   await page.locator('.project .role').filter({ hasText: /Client/ }).waitFor()
   await page.locator('.brand img').evaluate(logo => logo.decode())
+  // Inspect the actual animated files and ensure reduced motion selects stills.
+  await guide(page, 'Meet the hive').click()
+  const profile = page.getByRole('dialog', { name: 'Meet the hive' })
+  for (const [label, art] of Object.entries({ Pip: 'wave', Atlas: 'caller', Nova: 'coder', Echo: 'queen', Fixer: 'sunglasses' })) {
+    await button(profile, label).click()
+    const portrait = profile.locator('.hive-portrait img')
+    const animated = await portrait.evaluate(async img => { await img.decode(); return img.currentSrc })
+    const bytes = portable ? Buffer.from(animated.split(',')[1], 'base64') :
+      await readFile(resolve(dist, 'images/bees', art + '-bee-animated.webp'))
+    if (!portable) assert.equal(animated, site + 'images/bees/' + art + '-bee-animated.webp')
+    assert.ok(bytes.includes(Buffer.from('ANIM')) && bytes.includes(Buffer.from('ANMF')))
+  }
+  await button(profile, 'Close').click()
   const [lead] = await Promise.all([
     context.waitForEvent('page'),
     page.getByRole('link', { name: 'Open lead view' }).click(),
@@ -167,22 +181,48 @@ try {
   await button(page, 'Approve v2').click()
   await lead.getByText('Signed off', { exact: true }).waitFor()
   await guide(page, 'See board').click()
+  await page.locator('.hive-seal').getByText('4 checks passed').waitFor()
   await done(page)
   await page.reload()
   await done(page)
   await page.locator('.brand img').evaluate(logo => logo.decode())
 
   // Another visitor starts at v0, even while the first visitor has a signed-off v2.
-  const phone = await session({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const phone = await session({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
   const mobile = await phone.newPage()
   await mobile.goto(site + '?as=client')
   await sunday(mobile, 0, 'Closed')
   assert.equal(await button(mobile, 'Phone preview').getAttribute('aria-pressed'), 'true')
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await guide(mobile, 'Meet the hive').tap()
+  const still = await mobile.locator('.hive-portrait img').evaluate(async img => {
+    await img.decode()
+    return img.currentSrc
+  })
+  if (portable) assert.ok(!Buffer.from(still.split(',')[1], 'base64').includes(Buffer.from('ANIM')))
+  else assert.equal(still, site + 'images/bees/wave-bee.webp')
+  await button(mobile.getByRole('dialog'), 'Close').tap()
   await guide(mobile, 'Send example').tap()
   await switchTo(mobile, 'lead')
   await button(mobile, 'Approve & build').tap()
   await sunday(mobile, 1, '09:00–14:00')
+  await switchTo(mobile, 'client')
+  await guide(mobile, 'Add Sunday pin').tap()
+  await button(mobile, 'Withdraw pin').waitFor()
+  assert.ok(await button(mobile, 'Approve v1').isDisabled())
+  await button(mobile, 'Withdraw pin').tap()
+  await mobile.getByText('closed by Lena', { exact: true }).waitFor()
+  assert.ok(await button(mobile, 'Approve v1').isEnabled())
+  await mobile.getByLabel('Ask for a change').fill('Open Monday from 07:00 to 15:00')
+  await button(mobile, 'Send request').tap()
+  await switchTo(mobile, 'lead')
+  await button(mobile, 'Approve & build').tap()
+  await mobile.locator('.guide-bee [data-bee="Fixer"]').waitFor()
+  await button(mobile, 'Discard plan').tap()
+  await guide(mobile, 'Switch to client').waitFor()
+  await button(mobile, 'Discard plan').waitFor({ state: 'hidden' })
+  await switchTo(mobile, 'client')
+  assert.ok(await button(mobile, 'Approve v1').isEnabled())
   await done(page)
   await mobile.locator('.brand img').evaluate(logo => logo.decode())
   await phone.close()
@@ -214,7 +254,7 @@ try {
   await guide(page, 'Send example').waitFor()
   for (const url of canceledImages) assert.ok(loadedImages.has(url), 'Image never finished loading: ' + url)
   assert.deepEqual(errors, [])
-  console.log('Passed static Pages subpath, guided sign-off, synced tabs, comparison, board reload, phone isolation, banners and reset.')
+  console.log('Passed animated hive, reduced motion, discard, withdrawal, guided sign-off, synced tabs, comparison, board reload, phone isolation, banners and reset.')
 } catch (error) {
   if (errors.length) console.error('Browser or static site errors:', errors)
   throw error

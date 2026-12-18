@@ -61,7 +61,7 @@ async function mediaFixtures(page) {
     }
     draw('#a23f36', 65)
     const photo = canvas.toDataURL('image/png').split(',')[1]
-    async function record(color) {
+    async function capture(color) {
       const stream = canvas.captureStream(12)
       const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' })
       const chunks = []
@@ -78,7 +78,35 @@ async function mediaFixtures(page) {
       recorder.stop()
       await finished
       stream.getTracks().forEach((track) => track.stop())
-      return [...new Uint8Array(await new Blob(chunks).arrayBuffer())]
+      return new Blob(chunks, { type: recorder.mimeType })
+    }
+    // Check that Chrome can actually play each synthetic WebM before upload.
+    // Retry only the local capture, never the app or its player.
+    async function record(color) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const clip = await capture(color)
+        const probe = document.createElement('video')
+        probe.muted = true
+        probe.src = URL.createObjectURL(clip)
+        try {
+          await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('WebM fixture did not advance')), 3000)
+            probe.ontimeupdate = () => {
+              if (probe.currentTime > 0.05 && probe.videoWidth === canvas.width && probe.videoHeight === canvas.height) {
+                clearTimeout(timeout)
+                resolve()
+              }
+            }
+            probe.play().catch(error => { clearTimeout(timeout); reject(error) })
+          })
+          return [...new Uint8Array(await clip.arrayBuffer())]
+        } catch (error) {
+          if (attempt === 3) throw error
+        } finally {
+          probe.pause()
+          URL.revokeObjectURL(probe.src)
+        }
+      }
     }
     return { photo, video: await record('#186b86'), replacement: await record('#8a4b99') }
   })

@@ -29,7 +29,7 @@ export interface Version {
 }
 export interface Comment {
   id: string; version: number; section: SectionId; row: string | null; text: string; by: string; at: string
-  status: 'open' | 'dispatched' | 'resolved'; resolvedIn?: number; needsHuman?: string; attachment?: Attachment
+  status: 'open' | 'dispatched' | 'resolved' | 'closed'; resolvedIn?: number; closedBy?: string; needsHuman?: string; attachment?: Attachment
 }
 export interface Activity {
   at: string; agent: 'Planner' | 'Builder' | 'Argus' | 'Fixer' | 'Client' | 'Lead' | 'System'
@@ -56,6 +56,8 @@ export type Action =
   | { type: 'comment'; version: number; section: SectionId; row?: string | null; text: string; attachmentId?: string }
   | { type: 'edit_comment'; commentId: string; text: string; attachmentId?: string | null }
   | { type: 'dispatch_comment'; commentId: string; seenText: string; seenAttachmentId: string | null }
+  | { type: 'close_comment'; commentId: string; seenText: string; seenAttachmentId: string | null }
+  | { type: 'discard_plan' }
   | { type: 'approve_version'; version: number }
   | { type: 'retry' }
   | { type: 'reset' }
@@ -93,7 +95,7 @@ export class RoomError extends Error {
 /** The server rejects stale versions and plans, even when two leads edit the same version. */
 export async function act(room: Room | null, who: Who, action: Action): Promise<Room> {
   const by = who === 'client' ? room?.clientName : room?.leadName
-  const seenPlan = ['edit_plan', 'approve_plan', 'retry'].includes(action.type) ? room?.plan?.at : undefined
+  const seenPlan = ['edit_plan', 'approve_plan', 'retry', 'discard_plan'].includes(action.type) ? room?.plan?.at : undefined
   const body = { ...action, by, seenVersion: room?.current ?? 0, seenPlan }
   if (DEMO) {
     try {
