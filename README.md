@@ -8,11 +8,11 @@
   <img src="frontend/public/images/bees/sunglasses-bee-animated.webp" width="82" alt="Fixer in shades">
 </p>
 
-**[Download the animated bee demo](https://github.com/Rajbharti06/GROK-BUILD/raw/refs/heads/lab/unblock-approvals/docs/Dispatch-Hive.zip)** · [Original online demo](https://daronljubic.github.io/GROK-BUILD/)
+**[Download the animated bee demo](https://github.com/Rajbharti06/GROK-BUILD/raw/refs/heads/main/docs/Dispatch-Hive.zip)** · [Original online demo](https://daronljubic.github.io/GROK-BUILD/)
 
 Extract the ZIP and open **Dispatch-Hive.html** in Chrome or Edge. Click the bee beside the tour or choose **Meet the hive**. Each agent shows its job and the latest event from this room. The queen stamps the newest approved card in **Done** with its real check count. Bees respect your device’s reduced motion setting.
 
-The download runs locally with the same browser rules as the online demo. It keeps its own history and uses no live AI or API key. To rebuild from this branch after installing the frontend dependencies, run `pnpm -C frontend build:portable` and open `frontend/.qa/Dispatch-Hive.html`. Run `pnpm -C frontend test:pages --portable` to test that file in Chrome.
+The download runs locally with the same browser rules as the online demo. It keeps its own history and uses no live AI or API key. To rebuild it after installing the frontend dependencies, run `pnpm -C frontend build:portable` and open `frontend/.qa/Dispatch-Hive.html`. Run `pnpm -C frontend test:pages --portable` to test that file in Chrome.
 
 ![Dispatch with the animated bee crew](docs/images/dispatch-hive.png)
 
