@@ -396,7 +396,9 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.close) {
     t.disabled = true;
     const pin = R.comments.find((k) => k.id === t.dataset.close);
-    if (!await act('close_comment', { commentId: t.dataset.close, seenText: pin?.text })) t.disabled = false;
+    if (!await act('close_comment', {
+      commentId: t.dataset.close, seenText: pin?.text, seenAttachmentId: pin?.attachment?.id ?? null,
+    })) t.disabled = false;
     return;
   }
   if (t.dataset.dispatch) {

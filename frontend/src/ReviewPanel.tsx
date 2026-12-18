@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, History, ListChecks, LoaderCircle, MapPin, MessageSquare, Pencil, RotateCw, Send, X } from 'lucide-react'
+import { ArrowUp, Check, CircleAlert, CircleCheck, ClipboardList, History, ListChecks, MapPin, MessageSquare, Pencil, RotateCw, Send, X } from 'lucide-react'
 import { checkLabel, heroThemes, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
 import { AttachmentPicker, AttachmentPreview, useAttachment } from './Attachments'
+import { Bee, isWorker } from './Hive'
 import './review.css'
 
 type Controls = {
@@ -18,10 +19,10 @@ type Props = Controls & {
 export function ReviewProgress({ room }: { room: Room }) {
   // A new pin can land while a build is running. Keep the active agent in view.
   const latest = [...room.activity].reverse().find((event) =>
-    ['Planner', 'Builder', 'Argus', 'Fixer'].includes(event.agent))
+    isWorker(event.agent))
   return (
     <div className="review-progress" role="status">
-      <LoaderCircle size={16} aria-hidden="true" />
+      <Bee member={latest && isWorker(latest.agent) ? latest.agent : 'Guide'} size={42} />
       <strong>{latest?.agent ?? 'Agents'}</strong>
       <span>{latest?.text ?? 'Working…'}</span>
     </div>
@@ -251,7 +252,9 @@ function ClosePin({ pin, who, busy, onAction }: Controls & { pin: Comment; who: 
   return (
     <button type="button" className="btn" disabled={busy}
       title="Closes this pin without changing the page"
-      onClick={() => onAction({ type: 'close_comment', commentId: pin.id, seenText: pin.text })}>
+      onClick={() => onAction({
+        type: 'close_comment', commentId: pin.id, seenText: pin.text, seenAttachmentId: pin.attachment?.id ?? null,
+      })}>
       <X size={14} />{who === 'lead' ? 'Won’t do' : 'Withdraw pin'}
     </button>
   )
@@ -302,7 +305,7 @@ function PinRevision({ pin, who, busy, onAction, model }: Controls & { pin: Comm
       ) : (
         <div className="pin-actions">
           <ClosePin pin={pin} who={who} busy={busy} onAction={onAction} />
-          <button className="btn" disabled={busy} onClick={() => setEditing(true)}>
+          <button className="btn" data-revise-pin disabled={busy} onClick={() => setEditing(true)}>
             <Pencil size={14} />Revise pin
           </button>
         </div>

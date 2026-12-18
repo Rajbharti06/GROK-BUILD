@@ -463,6 +463,23 @@ test('ambiguous, nonexistent and mismatched restores cannot apply a guessed valu
 
 const tinyPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
+test('a delayed close cannot discard a photo added without changing the pin text', async (t) => {
+  const room = fresh(t);
+  const text = 'I want this to be a photo of my cafe from outside';
+  await act(room, { type: 'comment', version: 0, section: 'hero', text });
+  await act(room, { type: 'dispatch_comment', commentId: 'K1' });
+  const close = { type: 'close_comment', commentId: 'K1', seenText: text, seenAttachmentId: null };
+  const photo = storeUpload(room.dir, 'outside.png', 'image/png', tinyPhoto);
+  await act(room, { type: 'edit_comment', commentId: 'K1', text, attachmentId: photo.id });
+  await assert.rejects(act(room, close), conflict);
+  const pin = room.state.comments[0];
+  assert.equal(pin.status, 'open');
+  assert.equal(pin.attachment.id, photo.id);
+  await act(room, { ...close, seenAttachmentId: photo.id });
+  assert.equal(pin.status, 'closed');
+  assert.equal(pin.attachment.id, photo.id);
+});
+
 test('a photo completes an unchanged pin only after review, with no file details in model prompts', async (t) => {
   const calls = provider(t, [
     { tasks: [sundayTask] }, // A stray suggestion cannot resolve a pin with a missing photo.

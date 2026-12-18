@@ -1,50 +1,16 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowUpRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleFadingArrowUp,
-  Clock3, History, MapPin, Paperclip, UserRound, Video, Wrench,
+  Clock3, History, MapPin, Paperclip, UserRound, Video,
 } from 'lucide-react'
-import Bot from './Bot'
+import { Bee, isWorker } from './Hive'
 import { BASE, type Activity as Event, type Attachment, type Comment, type Room, type Version } from './api'
 import './board.css'
 
-const agents = [
-  { role: 'Planner', name: 'Atlas', sprite: 'atlas' },
-  { role: 'Builder', name: 'Nova', sprite: 'nova' },
-  { role: 'Argus', name: 'Echo', sprite: 'echo' },
-  { role: 'Fixer', name: 'Fixer', sprite: null },
-] as const
-
 function Portrait({ actor }: { actor: Event['agent'] }) {
-  const agent = agents.find(({ role }) => role === actor)
-  if (agent?.sprite) return <Bot id={agent.sprite} size={28} />
-  if (actor === 'Fixer') return <Wrench size={22} aria-hidden="true" />
+  if (isWorker(actor)) return <Bee member={actor} size={32} animate={false} />
   if (actor === 'System') return <History size={19} aria-hidden="true" />
   return <UserRound size={19} aria-hidden="true" />
-}
-
-export function Agents({ room }: { room: Room }) {
-  const recent = [...room.activity].reverse()
-  return (
-    <section className="room-agents" aria-label="Agents" data-building={room.building}>
-      <h2>Agents</h2>
-      {agents.map(({ role, name }) => {
-        const last = recent.find((entry) => entry.agent === role)
-        const pin = last?.forComment && room.comments.find((item) => item.id === last.forComment)
-        const summary = pin && pin.status === 'open'
-          ? `${pin.id} · ${pin.needsHuman ? 'Needs revision' : 'Awaiting lead to start build'}`
-          : last?.text
-        return (
-          <div className="agent-summary" key={role}>
-            <span className="agent-icon"><Portrait actor={role} /></span>
-            <div>
-              <strong>{name}{name !== role && <span> · {role}</span>}</strong>
-              <p title={summary}>{summary ?? 'No activity yet'}</p>
-            </div>
-          </div>
-        )
-      })}
-    </section>
-  )
 }
 
 const lanes = [
@@ -87,7 +53,7 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pi
   const activePin = room.building && room.comments.find((pin) => pin.status === 'dispatched' &&
     (!room.plan || room.plan.forComment === pin.id))
   const latest = room.building
-    ? [...room.activity].reverse().find((event) => agents.some(({ role }) => role === event.agent))
+    ? [...room.activity].reverse().find((event) => isWorker(event.agent))
     : undefined
   const current = room.versions.find((v) => v.n === room.current && v.parent !== null)
   const done = room.versions.filter((v) => approved.has(v.n)).reverse()
@@ -101,6 +67,10 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pi
         <span className="card-title">{pin && `${pin.id} · `}v{version.n} <ArrowUpRight size={16} aria-hidden="true" /></span>
         {pin && <PinDetails pin={pin} />}
         {version.tasks?.map((text, i) => text !== pin?.text && <span key={i}>{text}</span>)}
+        {done[0] === version && <span className="hive-seal">
+          <Bee member="Argus" size={54} />
+          <span>Queen’s seal<small>{Object.values(version.checks).filter(v => v === 'pass').length} checks passed</small></span>
+        </span>}
         {approved.has(version.n)
           ? <small className="card-approved"><CircleCheck size={14} /> Approved by {approved.get(version.n)}</small>
           : <small><Clock3 size={14} /> Awaiting {room.clientName}</small>}

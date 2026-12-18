@@ -1,9 +1,11 @@
 import { ArrowLeftRight, ArrowRight, Check, RotateCcw } from 'lucide-react'
 import type { Action, Room, Who } from './api'
+import { Bee, type Member } from './Hive'
 import './demo-guide.css'
 
 type Props = {
   room: Room
+  meet: (member: Member) => void
   who: Who
   busy: boolean
   tab: string
@@ -43,7 +45,7 @@ function nextStep(room: Room, tab: string): Step {
   }
   if (pin) return pin.needsHuman ? {
     number: 4, message: `${pin.id} needs more detail. Revise the pin or close it.`,
-    label: `Find ${pin.id}`, target: `#pin-card-${pin.id} :is(textarea, .btn)`,
+    label: `Find ${pin.id}`, target: `#pin-card-${pin.id} :is(textarea, [data-revise-pin])`,
   } : {
     number: 4, role: 'lead', message: `As lead, choose “Send to agents” on ${pin.id}.`,
     label: `Review pin ${pin.id}`, target: `#pin-card-${pin.id} .btn.primary`,
@@ -78,10 +80,13 @@ function nextStep(room: Room, tab: string): Step {
   }
 }
 
-export function DemoGuide({ room, who, busy, onAction, onSwitch, onPreview, onBoard, onReset, tab }: Props) {
+export function DemoGuide({ meet, room, who, busy, onAction, onSwitch, onPreview, onBoard, onReset, tab }: Props) {
   const step = nextStep(room, tab)
   const switchNeeded = !!step.role && step.role !== who
   const finished = step.complete && tab === 'Project board'
+  const guide: Member = room.lastFailure || room.plan?.status === 'failed' ? 'Fixer'
+    : room.building ? 'Builder' : step.number === 5 ? 'Argus'
+    : step.number === 3 ? 'Builder' : step.number === 1 ? 'Guide' : 'Planner'
   const blocked = busy || room.building
 
   function focusTarget() {
@@ -106,12 +111,12 @@ export function DemoGuide({ room, who, busy, onAction, onSwitch, onPreview, onBo
   return (
     <aside className="demo-guide" aria-label="Interactive demo">
       <div className="demo-copy" aria-live="polite" aria-atomic="true">
-        <span className="demo-step" data-complete={step.complete}
-          style={{ backgroundImage: `conic-gradient(currentColor ${step.number * 20}%, #e8dfd7 0)` }}>
-          <span>{step.complete ? <Check size={17} /> : <>{step.number}<small>/5</small></>}</span>
-        </span>
+        <button type="button" className="guide-bee" aria-label="Meet the hive" title="Meet the hive" onClick={() => meet(guide)}>
+          <Bee member={guide} size={62} />
+        </button>
         <div>
-          <strong>Guided tour <span>· Runs in this browser · No live AI</span></strong>
+          <strong><b className="demo-step">{step.complete ? <Check size={12} /> : step.number + '/5'}</b>
+            Guided tour <span>· Runs in this browser · No live AI</span></strong>
           <p>{step.message}</p>
         </div>
       </div>

@@ -56,7 +56,7 @@ export type Action =
   | { type: 'comment'; version: number; section: SectionId; row?: string | null; text: string; attachmentId?: string }
   | { type: 'edit_comment'; commentId: string; text: string; attachmentId?: string | null }
   | { type: 'dispatch_comment'; commentId: string; seenText: string; seenAttachmentId: string | null }
-  | { type: 'close_comment'; commentId: string; seenText: string }
+  | { type: 'close_comment'; commentId: string; seenText: string; seenAttachmentId: string | null }
   | { type: 'discard_plan' }
   | { type: 'approve_version'; version: number }
   | { type: 'retry' }

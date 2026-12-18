@@ -1,6 +1,22 @@
-# Dispatch
+# Dispatch · Meet the hive
 
-**[Try the interactive demo →](https://daronljubic.github.io/GROK-BUILD/)**
+<p>
+  <img src="frontend/public/images/bees/wave-bee-animated.webp" width="82" alt="Pip waving">
+  <img src="frontend/public/images/bees/caller-bee-animated.webp" width="82" alt="Atlas on the headset">
+  <img src="frontend/public/images/bees/coder-bee-animated.webp" width="82" alt="Nova coding">
+  <img src="frontend/public/images/bees/queen-bee-animated.webp" width="82" alt="Echo with the crown">
+  <img src="frontend/public/images/bees/sunglasses-bee-animated.webp" width="82" alt="Fixer in shades">
+</p>
+
+**[Download the animated bee demo](https://github.com/Rajbharti06/GROK-BUILD/raw/refs/heads/lab/unblock-approvals/docs/Dispatch-Hive.zip)** · [Original online demo](https://daronljubic.github.io/GROK-BUILD/)
+
+Extract the ZIP and open **Dispatch-Hive.html** in Chrome or Edge. Click the bee beside the tour or choose **Meet the hive**. Each agent shows its job and the latest event from this room. The queen stamps the newest approved card in **Done** with its real check count. Bees respect your device’s reduced motion setting.
+
+The download runs locally with the same browser rules as the online demo. It keeps its own history and uses no live AI or API key. To rebuild from this branch after installing the frontend dependencies, run `pnpm -C frontend build:portable` and open `frontend/.qa/Dispatch-Hive.html`. Run `pnpm -C frontend test:pages --portable` to test that file in Chrome.
+
+![Dispatch with the animated bee crew](docs/images/dispatch-hive.png)
+
+## Take the tour
 
 Choose **Send example** and follow the five steps. Switch between client and lead, change Sunday closing time from 14:00 to 16:00 and sign off the checked revision. No login, installation or API key is needed.
 

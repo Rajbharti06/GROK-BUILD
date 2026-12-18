@@ -5,7 +5,8 @@ import {
 } from 'lucide-react'
 import { act, DEMO, RoomError, whoFromUrl, type Action, type Comment, type Room } from './api'
 import { useRoom } from './useRoom'
-import { Activity, Agents, Board } from './Board'
+import { Activity, Board } from './Board'
+import { Agents, Bee, Hive, type Member } from './Hive'
 import { Preview } from './Preview'
 import { ReviewPanel, ReviewProgress } from './ReviewPanel'
 import { Modal } from './ui'
@@ -43,6 +44,7 @@ function Workspace({ room, online, setRoom }: {
   const [tab, setTab] = useState<Tab>(() => location.hash === '#board' ? 'Project board' : 'Preview')
   const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
+  const [member, meet] = useState<Member>()
   const [reset, setReset] = useState(false)
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
@@ -84,7 +86,7 @@ function Workspace({ room, online, setRoom }: {
   useEffect(() => {
     document.title = `${room.venue} · ${who === 'client' ? 'Client' : 'Lead'} · Dispatch`
     function close(e: KeyboardEvent) {
-      if (e.key === 'Escape') setDrawer(false)
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setDrawer(false)
     }
     function openLink() {
       setDrawer(false)
@@ -164,7 +166,7 @@ function Workspace({ room, online, setRoom }: {
 
   const nav = (
     <aside className="rail" aria-label="Workspace">
-      <div className="brand"><img width="33" src={icon} alt="" /> Dispatch
+      <div className="brand"><Bee member="Guide" size={48} /> Dispatch
         <button className="icon-button" aria-label="Close sidebar" onClick={() => setDrawer(false)}><X /></button>
       </div>
       <div className="rail-scroll">
@@ -177,7 +179,7 @@ function Workspace({ room, online, setRoom }: {
             </button>
           })}
         </nav>
-        <Agents room={room} />
+        <Agents room={room} meet={meet} />
       </div>
       <div className="rail-foot">
         {who === 'lead' && <button disabled={busy || room.building} onClick={() => setReset(true)}>
@@ -223,7 +225,7 @@ function Workspace({ room, online, setRoom }: {
           <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button>
         </div>}
         {tab === 'Preview' && room.building && online && <ReviewProgress room={room} />}
-        {DEMO && <DemoGuide room={room} who={who} busy={busy || room.building} onAction={send}
+        {DEMO && <DemoGuide meet={meet} room={room} who={who} busy={busy || room.building} onAction={send}
           onSwitch={switchRole} onBoard={() => navigate('Project board')} onPreview={() => select(room.current)}
           tab={tab} onReset={() => setReset(true)} />}
         {!DEMO && tab === 'Preview' && pinMessage && (
@@ -251,6 +253,7 @@ function Workspace({ room, online, setRoom }: {
           </div>
         )}
       </div>
+      {member && <Hive initial={member} room={room} close={() => meet(undefined)} />}
       {reset && <Modal title="Reset demo?" close={() => setReset(false)}>
         <p>{DEMO ? 'This clears the demo versions, pins, files and approvals in this browser.'
           : 'This clears the request, versions, pins and approvals for everyone in this room.'}</p>

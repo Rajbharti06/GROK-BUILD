@@ -256,7 +256,9 @@ export class RoomCore {
       case 'close_comment': {
         this.busyGuard();
         const k = s.comments.find((c) => c.id === action.commentId);
-        if (!k || k.status !== 'open' || (action.seenText !== undefined && action.seenText !== k.text)) {
+        // A newly attached photo can be the entire revision, with identical wording.
+        if (!k || k.status !== 'open' || (action.seenText !== undefined && action.seenText !== k.text) ||
+            (action.seenAttachmentId ?? null) !== (k.attachment?.id ?? null)) {
           throw new HttpError(409, 'This pin has already changed. Review it first.', this.snapshot());
         }
         k.status = 'closed';
