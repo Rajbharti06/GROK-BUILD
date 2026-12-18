@@ -8,6 +8,10 @@
   <img src="frontend/public/images/bees/sunglasses-bee-animated.webp" width="82" alt="Fixer in shades">
 </p>
 
+**[Watch the two-minute Dispatch video](https://raw.githubusercontent.com/Rajbharti06/GROK-BUILD/refs/heads/main/docs/Dispatch-Hive-Demo.mp4)** · [English captions](docs/Dispatch-Hive-Demo.vtt) · MP4, 26.7 MB
+
+Follow Lena’s Sunday hours request from the first pin to the queen’s seal in **Done**. This recording uses the browser demo with local rules, animated bees and synthetic narration.
+
 **[Download the animated bee demo](https://github.com/Rajbharti06/GROK-BUILD/raw/refs/heads/main/docs/Dispatch-Hive.zip)** · [Original online demo](https://daronljubic.github.io/GROK-BUILD/)
 
 Extract the ZIP and open **Dispatch-Hive.html** in Chrome or Edge. Click the bee beside the tour or choose **Meet the hive**. Each agent shows its job and the latest event from this room. The queen stamps the newest approved card in **Done** with its real check count. Bees respect your device’s reduced motion setting.
