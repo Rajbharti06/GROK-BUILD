@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight, Check, CircleAlert, Columns3, History, Monitor, PanelLeft, RotateCcw, X,
+  ArrowUpRight, Check, CircleAlert, CircleCheck, Columns3, History, MapPin, Monitor, PanelLeft, RotateCcw, X,
 } from 'lucide-react'
 import { act, RoomError, whoFromUrl, type Action, type Comment, type Room } from './api'
 import { useRoom } from './useRoom'
@@ -37,7 +37,7 @@ function Workspace({ room, online, setRoom }: {
   online: boolean
   setRoom: ReturnType<typeof useRoom>['setRoom']
 }) {
-  const [tab, setTab] = useState<Tab>('Preview')
+  const [tab, setTab] = useState<Tab>(() => location.hash === '#board' ? 'Project board' : 'Preview')
   const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [reset, setReset] = useState(false)
@@ -49,6 +49,15 @@ function Workspace({ room, online, setRoom }: {
   const selected = selection?.current === room.current ? selection : undefined
   const version = room.versions.find((v) => v.n === (selected?.n ?? room.current))!
   const approval = room.approvals.find((a) => a.version === version.n)
+  const latest = version.n === room.current
+  const pendingPins = latest ? room.comments.filter((pin) => pin.version === version.n && pin.status === 'open') : []
+  const pendingPin = pendingPins[0]
+  const pinIds = pendingPins.slice(0, 3).map((pin) => pin.id).join(', ') +
+    (pendingPins.length > 3 ? ` and ${pendingPins.length - 3} more` : '')
+  const builtPin = version.forComment
+  const pendingMessage = pendingPin && `v${version.n} doesn’t include ${pinIds}. ` +
+    (pendingPin.needsHuman ? `Revise ${pendingPin.id} before the next build.`
+      : who === 'lead' ? 'Choose “Send to agents” in Pins to start a build.' : 'The lead can start a build from Pins.')
   const results = Object.values(version.checks)
   const active = room.checks.filter((c) => !c.supersededBy)
   const passed = active.length > 0 && active.every((c) =>
@@ -59,7 +68,13 @@ function Workspace({ room, online, setRoom }: {
     : room.lastFailure || room.plan?.status === 'failed' ? 'The latest build failed. The lead can retry it.'
     : room.plan && (room.plan.status !== 'built' || room.plan.version !== version.n)
       ? 'The new plan must be built and checked first.'
-    : !passed ? 'All checks must pass before sign-off.' : ''
+    : pendingMessage || (!passed ? 'All checks must pass before sign-off.' : '')
+  const pinMessage = latest && !room.building && !room.lastFailure && room.plan?.status !== 'failed' && (
+    pendingMessage || (builtPin && version.parent !== null && (approval
+      ? `${builtPin} is in Done with v${version.n}.`
+      : !approvalBlocked && `${builtPin} is in v${version.n}. ` + (who === 'client'
+        ? `Approve v${version.n} to move it to Done.` : `Waiting for ${room.clientName} to approve it.`)))
+  )
   const busy = pending || !online
   const name = who === 'client' ? room.clientName : room.leadName
 
@@ -68,11 +83,25 @@ function Workspace({ room, online, setRoom }: {
     function close(e: KeyboardEvent) {
       if (e.key === 'Escape') setDrawer(false)
     }
+    function openLink() {
+      setDrawer(false)
+      setTab(location.hash === '#board' ? 'Project board' : 'Preview')
+    }
     window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
+    window.addEventListener('hashchange', openLink)
+    return () => {
+      window.removeEventListener('keydown', close)
+      window.removeEventListener('hashchange', openLink)
+    }
   }, [room.venue])
 
   function navigate(next: Tab) {
+    // Preserve the board on refresh and allow a direct link after sign-off.
+    if (next === 'Project board' || location.hash === '#board') {
+      const url = new URL(location.href)
+      url.hash = next === 'Project board' ? 'board' : ''
+      window.history.replaceState(null, '', url)
+    }
     setDrawer(false)
     setTab(next)
   }
@@ -168,6 +197,7 @@ function Workspace({ room, online, setRoom }: {
           {who === 'client' && tab === 'Preview' && version.parent !== null && (
             <button className={`btn approve ${approval ? 'success' : 'primary'}`}
               disabled={busy || !!approval || !!approvalBlocked}
+              aria-describedby={pinMessage ? 'pin-approval-note' : undefined}
               onClick={() => send({ type: 'approve_version', version: version.n })}
               title={approval ? `Approved by ${approval.by}` : approvalBlocked || 'Approval records your decision without publishing.'}>
               <Check size={16} />{approval ? 'Approved' : 'Approve'} v{version.n}
@@ -179,6 +209,18 @@ function Workspace({ room, online, setRoom }: {
           <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button>
         </div>}
         {tab === 'Preview' && room.building && online && <ReviewProgress room={room} />}
+        {tab === 'Preview' && pinMessage && (
+          <div className="pin-approval-note" id="pin-approval-note" role="status" data-pending={!!pendingPin}>
+            {pendingPin ? <MapPin size={16} /> : <CircleCheck size={16} />}
+            <span>{pinMessage}</span>
+            {pendingPin ? <button type="button" onClick={() => {
+              const card = document.getElementById('pin-card-' + pendingPin.id)
+              card?.scrollIntoView({ block: 'center' })
+              card?.focus({ preventScroll: true })
+            }}>View {pendingPin.id}</button>
+              : <button type="button" onClick={() => navigate('Project board')}>View board</button>}
+          </div>
+        )}
         {tab === 'Project board' && <Board room={room} onSelect={select} />}
         {tab === 'Activity' && <Activity room={room} />}
         {tab === 'Preview' && (

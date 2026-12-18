@@ -312,9 +312,14 @@ export class Room {
           throw new HttpError(400, `v${n} must pass all checks before sign-off.`);
         }
         if (s.approvals.some((a) => a.version === n)) return;
+        // A pin is anchored to the page the client saw. It can only be
+        // approved with the later version that actually includes the change.
+        // Leave prior approvals idempotent and older, unrelated pins alone.
+        const pending = s.comments.find((k) => k.version === n && k.status !== 'resolved');
+        if (pending) throw new HttpError(409, `${pending.id} is still pending on v${n}. Build the change before approving the new version.`, this.snapshot());
         s.approvals.push({ version: n, by: by || s.clientName, at: new Date().toISOString() });
         s.waitingOn = s.comments.some((k) => k.status === 'open') ? 'lead' : 'nobody';
-        this.log('Client', `Approved v${n}. Nothing was published: this records the decision.`, 'ok');
+        this.log('Client', `Approved v${n}${v.forComment ? ' for ' + v.forComment : ''}. This records the decision without publishing.`, 'ok');
         this.save();
         return;
       }

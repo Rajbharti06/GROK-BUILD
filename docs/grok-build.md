@@ -29,7 +29,7 @@ The [browser test](../frontend/tests/sharing.mjs) delays a third browser’s v1 
 
 ## Later integration and verification
 
-The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The expanded room suite passed **63 tests**, including file validation, video seeking, attachment privacy, version memory, sign-off and retry cases. The isolated smoke test also passed with the offline template.
+The team subsequently added checks for an outdated target supplied with a current `seenVersion`, repeat sign-off, concurrent plan edits, retries and blocked builds. The browser test also follows a revised image pin from To do through In review to Done, verifies sign-off survives a reload and checks that an unrelated open pin stays separate. The expanded room suite passed **65 tests**, including file validation, video seeking, attachment privacy, version memory, sign-off and retry cases. The isolated smoke test also passed with the offline template.
 
 To reproduce from the repository root, follow the [build instructions](../README.md#run-it-locally) and run these commands with Google Chrome installed.
 

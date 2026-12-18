@@ -147,6 +147,7 @@
 }
 .room-lane .board-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   gap: 10px;
   padding: clamp(11px, 1.1vw, 18px);
@@ -187,6 +188,32 @@
 }
 .room-lane .card-approved { color: #17734b; }
 .room-lane .card-revision { color: #a63b16; }
+.room-lane .card-blocked { border-color: #efc7b9; }
+.card-attachment {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px;
+  border-radius: 8px;
+  background: #f5f6f8;
+  font-size: 12px;
+}
+.card-attachment img {
+  width: 52px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.card-attachment > span { min-width: 0; }
+.card-attachment strong { font-weight: 580; }
+.card-attachment > span > span {
+  display: block;
+  color: #62656e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .room-lane .card-tag {
   padding: 2px 8px;
   margin-left: auto;

@@ -300,7 +300,7 @@ function Pins({ room, who, onSelect, busy, onAction }: Props) {
       <h2><MapPin size={17} /> Pins <small>{room.comments.length}</small></h2>
       {!room.comments.length && <p className="hint">Use <strong>Add pin</strong> to leave feedback on the preview.</p>}
       {pins.map((pin) => (
-        <article className="feedback-item" key={pin.id}>
+        <article className="feedback-item" id={'pin-card-' + pin.id} tabIndex={-1} key={pin.id}>
           <button className="locate" onClick={() => onSelect(pin.version, { ...pin })}>
             <span className="pin-meta">
               <strong>{pin.id} · {pin.by}</strong> · v{pin.version} · {pin.row || pin.section}

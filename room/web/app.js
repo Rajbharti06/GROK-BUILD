@@ -194,6 +194,50 @@ function checkLine(c, status, plain) {
   return `<div class="chk ${status}${old}"><span class="ic">${ic}</span><span class="lbl">${label}</span><span class="id">${esc(c.id)} · ${sub}</span></div>`;
 }
 
+function pinStep(pin) {
+  if (pin.needsHuman) return 'Revise this pin so the lead can dispatch it.';
+  if (R.plan?.forComment === pin.id && R.plan.status === 'failed') {
+    return ROLE === 'lead' ? 'Retry the failed build from the plan.' : 'The lead needs to retry this build.';
+  }
+  if (pin.status === 'dispatched') return 'The agents are working on this change.';
+  return ROLE === 'lead' ? 'Dispatch this pin to build the change.' : 'The lead needs to dispatch this pin for a new build.';
+}
+
+function renderSignoff(version) {
+  const approval = R.approvals.find((a) => a.version === sel);
+  const included = version.forComment || R.comments.find((k) => k.resolvedIn === sel)?.id;
+  const signed = $('#approved');
+  signed.classList.toggle('hidden', !approval);
+  signed.textContent = approval ? 'Approved v' + sel + (included ? ' · Pin ' + included : '') +
+    ' · ' + approval.by + ' · ' + fmtTime(approval.at) : '';
+
+  const pending = R.comments.filter((k) => k.version === sel && k.status !== 'resolved');
+  const guide = $('#pinGuidance');
+  guide.classList.toggle('hidden', !pending.length);
+  if (pending.length) {
+    const title = approval ? 'v' + sel + ' stays approved. New feedback needs a separate build.'
+      : sel !== R.current ? 'Feedback on v' + sel + ' does not block sign-off on v' + R.current + '.'
+      : sel === 0 ? 'Changes requested on the original site.'
+      : 'Sign-off is paused for v' + sel + '. Review the next build before approving.';
+    const rows = pending.map((k) => {
+      const snippet = k.text.length > 84 ? k.text.slice(0, 83) + '…' : k.text;
+      const target = k.row || (k.section === 'hero' ? 'Top banner' : k.section);
+      return '<p><button data-show-pin="' + esc(k.id) + '">View ' + esc(k.id) + ' · ' + esc(target) +
+        '</button>“' + esc(snippet) + '”' + (k.attachment ? ' · ' + esc(k.attachment.name) : '') + ' ' + pinStep(k) + '</p>';
+    });
+    setHTML(guide, '<strong>' + title + '</strong>' + rows.join(''));
+  }
+
+  const btn = $('#approve');
+  const allPass = sel > 0 && Object.values(version.checks || {}).every((s) => s === 'pass');
+  btn.classList.toggle('hidden', ROLE !== 'client' || sel === 0);
+  btn.textContent = (approval ? 'Approved v' : 'Approve v') + sel;
+  if (pending.length) btn.setAttribute('aria-describedby', 'pinGuidance');
+  else btn.removeAttribute('aria-describedby');
+  btn.disabled = !allPass || !!approval || R.building || sel !== R.current || pending.length > 0 ||
+    !!R.lastFailure || (R.plan && (R.plan.status !== 'built' || R.plan.version !== sel));
+}
+
 function render(state) {
   R = state;
   document.body.classList.toggle('offline', R.model === 'offline template');
@@ -232,15 +276,7 @@ function render(state) {
   $('#beforeCap').textContent = `v${version.parent} · before`;
   $('#afterCap').textContent = `v${sel} · ${version.n === 0 ? 'original site' : `built by ${version.by}${version.source === 'offline template' ? ' (offline template)' : ''}`}${sel === R.current ? ' · latest' : ''}`;
 
-  // approval
-  const approval = R.approvals.find((a) => a.version === sel);
-  $('#approved').classList.toggle('hidden', !approval);
-  if (approval) $('#approved').textContent = `Approved v${approval.version} · ${approval.by} · ${fmtTime(approval.at)}`;
-  const btn = $('#approve');
-  const allPass = sel > 0 && Object.values(version.checks || {}).every((s) => s === 'pass');
-  btn.classList.toggle('hidden', ROLE !== 'client' || sel === 0);
-  btn.textContent = approval ? `Approved v${sel}` : `Approve v${sel}`;
-  btn.disabled = !allPass || !!approval || R.building || sel !== R.current || (R.plan && R.plan.status !== 'built');
+  renderSignoff(version);
 
   // panels
   const reply = R.plannerReply?.forComment ? null : R.plannerReply;
@@ -295,7 +331,7 @@ function pinActions(k, withDispatch) {
 
 function commentsHtml(withDispatch) {
   return R.comments.slice().reverse().map((k) => `
-    <div class="comment ${k.status}">
+    <div class="comment ${esc(k.status)}" data-comment="${esc(k.id)}" tabindex="-1">
       <div>${esc(k.text)}</div>
       ${attachmentHtml(k.attachment)}
       <div class="meta">${esc(k.id)} · ${esc(k.by)} on v${k.version}${k.row ? ` · ${esc(k.row)} row` : ` · #${esc(k.section)}`} · ${k.status === 'resolved' ? `resolved in v${k.resolvedIn} ✓` : esc(k.status)}</div>
@@ -336,6 +372,15 @@ function renderLead() {
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t) return;
+  if (t.dataset.showPin) {
+    const pin = [...document.querySelectorAll('[data-comment]')].find((el) => el.dataset.comment === t.dataset.showPin);
+    if (!pin) return;
+    const revision = pin.querySelector('details');
+    if (revision) revision.open = true;
+    pin.focus({ preventScroll: true });
+    pin.scrollIntoView({ block: 'center' });
+    return;
+  }
   if (t.hasAttribute('data-clear')) {
     const box = t.closest('.file-picker');
     box.querySelector('input').value = '';

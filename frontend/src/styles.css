@@ -218,6 +218,33 @@ svg.lucide { display: block; flex-shrink: 0; stroke-width: 1.75; }
   overflow: auto;
 }
 .room-error button { margin-left: auto; }
+.pin-approval-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px clamp(14px, 1.8vw, 34px);
+  flex: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #155e46;
+  background: #ecfaf3;
+  border-bottom: 1px solid #cfeade;
+}
+.pin-approval-note[data-pending='true'] {
+  color: #8c410e;
+  background: #fff7ec;
+  border-color: #fae4c9;
+}
+.pin-approval-note svg { flex: none; }
+.pin-approval-note button {
+  white-space: nowrap;
+  margin-left: auto;
+  font-weight: 580;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px;
+}
+.feedback-item:focus { outline: 2px solid #f08a54; outline-offset: 3px; }
 .review-progress {
   display: flex;
   align-items: center;

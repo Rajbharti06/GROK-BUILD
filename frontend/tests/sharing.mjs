@@ -110,17 +110,21 @@ async function checkPlayback(client, version, upload) {
   const video = hero(client, version).locator('video')
   await client.bringToFront()
   await video.scrollIntoViewIfNeeded()
-  // Wait for Chrome to start playback. A rejected play() should report the media error directly.
-  await video.evaluate((player) => player.play())
-  await client.waitForFunction((n) => {
+  // The hero appears before Chrome finishes loading its media in the new frame.
+  const ready = (playing) => client.waitForFunction(({ n, playing }) => {
     const frame = document.querySelector('iframe[title="v' + n + '"]')
     const player = frame?.contentDocument?.querySelector('#hero video')
-    return player?.videoWidth === 160 && player.videoHeight === 90 && player.currentTime > 0.05
-  }, version, { polling: 50 })
+    if (player?.error) throw new Error('v' + n + ' video: ' + player.error.message)
+    return player?.readyState >= 1 && (!playing || player.currentTime > 0.05)
+  }, { n: version, playing }, { polling: 50 })
+  await ready(false)
+  await video.evaluate((player) => player.play())
+  await ready(true)
   const properties = await video.evaluate((player) => ({
     path: new URL(player.currentSrc).pathname, muted: player.muted, controls: player.controls,
+    width: player.videoWidth, height: player.videoHeight,
   }))
-  assert.deepEqual(properties, { path: upload.url, muted: true, controls: true })
+  assert.deepEqual(properties, { path: upload.url, muted: true, controls: true, width: 160, height: 90 })
 }
 
 async function checkMedia({ client, lead, origin, sends, roomState, versionHtml }) {
@@ -128,6 +132,15 @@ async function checkMedia({ client, lead, origin, sends, roomState, versionHtml 
   const prior = await versionHtml(6)
   const before = await background(client, 6)
   const start = sends.length
+  const lane = (name) => lead.getByRole('region', { name, exact: true })
+  const photoCard = (name) => lane(name).getByRole('button', { name: /\bv7\b/ }).filter({ hasText: 'K5' })
+
+  async function checkApprovedCards() {
+    await photoCard('Done').getByText(photo.name, { exact: true }).waitFor()
+    await lane('Done').getByRole('button', { name: /\bv2\b/ }).waitFor()
+    assert.doesNotMatch(await lane('To do').innerText(), /\bK5\b/)
+    assert.doesNotMatch(await lane('In review').innerText(), /\bK5\b/)
+  }
 
   async function checkVersion(n, upload) {
     await sunday(client, n).getByText('09:00–17:00').waitFor()
@@ -150,7 +163,23 @@ async function checkMedia({ client, lead, origin, sends, roomState, versionHtml 
 
   // A missing file must ask for an upload and allow the same text to be saved with a real photo.
   const text = 'i want this to be a photo of my cafe from outisde'
+  assert.ok(await button(client, 'Approve v6').isEnabled())
   await postPin(client, 6, 'hero', hero(client, 6).locator('h1'), text)
+  // The checks still pass on v6, but the client has requested a change to that exact page.
+  const guidance = client.locator('.pin-approval-note')
+  await guidance.waitFor()
+  const reason = await guidance.innerText()
+  assert.match(reason, /\bK5\b/)
+  assert.match(reason, /\bv6\b/)
+  assert.match(reason, /build|built/i)
+  assert.equal(await client.locator('.ledger [aria-label="pass"]').count(), 5)
+  assert.ok(await button(client, 'Approve v6').isDisabled())
+  const blocked = await client.request.post(origin + '/room/cafe/actions', {
+    data: { type: 'approve_version', version: 6, seenVersion: 6 },
+  })
+  assert.equal(blocked.status(), 409)
+  assert.match((await blocked.json()).error, /pin|K5/i)
+  assert.deepEqual((await roomState()).approvals.map((a) => a.version), [2])
   await button(pinCard(lead, text), 'Send to agents').click()
   const pin = pinCard(client, text)
   await button(pin, 'Revise pin').waitFor()
@@ -167,11 +196,28 @@ async function checkMedia({ client, lead, origin, sends, roomState, versionHtml 
   assert.equal(saved.text, text)
   assert.equal(saved.attachment.kind, 'image')
   await checkUpload(client, origin, saved.attachment, photo)
+  assert.ok(await button(client, 'Approve v6').isDisabled())
+  await button(lead, 'Project board').click()
+  await lane('To do').getByRole('button', { name: /\bK5\b/ }).waitFor()
+  await button(lead, 'Preview').click()
   await button(pinCard(lead, text), 'Send to agents').click()
   await pin.getByText('resolved in v7 ✓', { exact: true }).waitFor()
   assert.deepEqual(sends.slice(start), ['K5', 'K5'])
   await checkVersion(7, saved.attachment)
   const photoPage = await versionHtml(7)
+
+  // The same version card carries the pin through review and sign-off, including after reload.
+  await button(lead, 'Project board').click()
+  await photoCard('In review').getByText(photo.name, { exact: true }).waitFor()
+  assert.doesNotMatch(await lane('To do').innerText(), /\bK5\b/)
+  assert.equal(await photoCard('Done').count(), 0)
+  await button(client, 'Approve v7').tap()
+  await button(client, 'Approved v7').waitFor()
+  await checkApprovedCards()
+  assert.equal(new URL(lead.url()).hash, '#board')
+  await lead.reload()
+  await checkApprovedCards()
+  await button(lead, 'Preview').click()
 
   // A request needs lead approval. A later pin can replace the clip directly.
   const composer = client.locator('.request-box')
@@ -193,10 +239,22 @@ async function checkMedia({ client, lead, origin, sends, roomState, versionHtml 
   assert.equal(patio.kind, 'video')
   assert.notEqual(patio.id, tour.id)
   await checkUpload(client, origin, patio, replacement)
+  const unrelated = 'Could we open at 08:00 on Sundays?'
+  await postPin(client, 8, 'Sunday', sunday(client, 8).getByText('Sunday', { exact: true }), unrelated)
+  await button(pinCard(lead, unrelated), 'Send to agents').waitFor()
   await button(pinCard(lead, swap), 'Send to agents').click()
   await pinCard(client, swap).getByText('resolved in v9 ✓', { exact: true }).waitFor()
   await checkVersion(9, patio)
   assert.deepEqual(sends.slice(start), ['K5', 'K5', 'K6'])
+  const latest = await roomState()
+  const pending = latest.comments.find((item) => item.id === 'K7')
+  assert.equal(pending.status, 'open')
+  assert.equal(pending.resolvedIn, undefined)
+  assert.deepEqual(latest.approvals.map((a) => a.version), [2, 7])
+  await button(lead, 'Project board').click()
+  await lane('To do').getByRole('button', { name: /\bK7\b/ }).waitFor()
+  await checkApprovedCards()
+  await button(lead, 'Preview').click()
   assert.equal(await versionHtml(6), prior)
   assert.equal(await versionHtml(7), photoPage)
   assert.equal(await versionHtml(8), videoPage)
@@ -455,7 +513,7 @@ try {
   await button(lead, 'Retry').waitFor()
   assert.equal(await client.getByLabel('Preview version').inputValue(), '0')
   assert.deepEqual(errors, [])
-  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, green hero, pin revision, undo/redo, media uploads and playback, reset and blocked retry.')
+  console.log('Passed mobile client, desktop lead, delayed and open-pin approvals (409), board sign-off and reload, green hero, pin revision, undo/redo, media uploads and playback, reset and blocked retry.')
 } finally {
   await browser?.close()
   if (server?.kill()) await once(server, 'exit')

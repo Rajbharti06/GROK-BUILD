@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import {
-  ArrowUpRight, CircleCheck, CircleDashed, CircleDot, CircleFadingArrowUp,
-  Clock3, History, MapPin, UserRound, Wrench,
+  ArrowUpRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleFadingArrowUp,
+  Clock3, History, MapPin, Paperclip, UserRound, Video, Wrench,
 } from 'lucide-react'
 import Bot from './Bot'
-import type { Activity as Event, Comment, Room, Version } from './api'
+import { BASE, type Activity as Event, type Attachment, type Comment, type Room, type Version } from './api'
 import './board.css'
 
 const agents = [
@@ -31,7 +31,7 @@ export function Agents({ room }: { room: Room }) {
         const last = recent.find((entry) => entry.agent === role)
         const pin = last?.forComment && room.comments.find((item) => item.id === last.forComment)
         const summary = pin && pin.status === 'open'
-          ? `${pin.id} · ${pin.needsHuman ? 'Needs revision' : 'Ready for lead review'}`
+          ? `${pin.id} · ${pin.needsHuman ? 'Needs revision' : 'Awaiting lead to start build'}`
           : last?.text
         return (
           <div className="agent-summary" key={role}>
@@ -54,11 +54,38 @@ const lanes = [
   { name: 'Done', icon: CircleCheck, empty: 'No approved versions' },
 ]
 
+// Cards are buttons. Keep playback, downloads and other controls in the review panel.
+function CardAttachment({ item }: { item: Attachment }) {
+  const label = item.generated ? 'Grok illustration' : item.kind === 'image' ? 'Photo'
+    : item.kind === 'video' ? 'Video' : 'Reference file'
+  return (
+    <span className="card-attachment">
+      {item.kind === 'image'
+        ? <img src={BASE + item.url} alt="" loading="lazy" />
+        : item.kind === 'video' ? <Video size={18} /> : <Paperclip size={18} />}
+      <span><strong>{label}</strong><span title={item.name}>{item.name}</span></span>
+    </span>
+  )
+}
+
+function PinDetails({ pin }: { pin: Comment }) {
+  return (
+    <>
+      <span>{pin.text}</span>
+      {pin.attachment && <CardAttachment item={pin.attachment} />}
+    </>
+  )
+}
+
 export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pin?: Comment) => void }) {
   const approved = new Map(room.approvals.map((a) => [a.version, a.by]))
-  const openPins = room.comments.filter((pin) => pin.status === 'open')
+  const failed = !room.building && room.plan?.status === 'failed' ? room.plan : null
+  const failedPin = failed?.forComment && room.comments.find((pin) => pin.id === failed.forComment && pin.status !== 'resolved')
+  const openPins = room.comments.filter((pin) => pin.status === 'open' && pin !== failedPin)
   const tasks = !room.building && room.plan?.status === 'proposed' ? room.plan.tasks : []
-  // A client may add another pin while agents are working.
+  // The dispatched pin is already known while the planner is still preparing its tasks.
+  const activePin = room.building && room.comments.find((pin) => pin.status === 'dispatched' &&
+    (!room.plan || room.plan.forComment === pin.id))
   const latest = room.building
     ? [...room.activity].reverse().find((event) => agents.some(({ role }) => role === event.agent))
     : undefined
@@ -66,10 +93,14 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pi
   const done = room.versions.filter((v) => approved.has(v.n)).reverse()
 
   function versionCard(version: Version) {
+    // A pin's original version only anchors the comment. The new build owns its resolution.
+    const pin = room.comments.find((item) => item.status === 'resolved' && item.resolvedIn === version.n &&
+      (!version.forComment || version.forComment === item.id))
     return (
       <button type="button" className="board-card" key={version.n} onClick={() => onSelect(version.n)}>
-        <span className="card-title">v{version.n} <ArrowUpRight size={16} aria-hidden="true" /></span>
-        {version.tasks?.map((text, i) => <span key={i}>{text}</span>)}
+        <span className="card-title">{pin && `${pin.id} · `}v{version.n} <ArrowUpRight size={16} aria-hidden="true" /></span>
+        {pin && <PinDetails pin={pin} />}
+        {version.tasks?.map((text, i) => text !== pin?.text && <span key={i}>{text}</span>)}
         {approved.has(version.n)
           ? <small className="card-approved"><CircleCheck size={14} /> Approved by {approved.get(version.n)}</small>
           : <small><Clock3 size={14} /> Awaiting {room.clientName}</small>}
@@ -79,12 +110,20 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pi
 
   const cards: ReactNode[][] = [
     [
+      ...(failed ? [
+        <button type="button" className="board-card card-blocked" key="blocked"
+          onClick={() => failedPin ? onSelect(failedPin.version, failedPin) : onSelect(room.current)}>
+          <span className="card-title">{failed.forComment && `${failed.forComment} · `}Build blocked <ArrowUpRight size={16} /></span>
+          {failedPin ? <PinDetails pin={failedPin} /> : failed.tasks.map((task) => <span key={task.id}>{task.text}</span>)}
+          <small className="card-revision"><CircleAlert size={14} />Lead can retry</small>
+        </button>,
+      ] : []),
       ...openPins.map((pin) => (
         <button type="button" className="board-card" key={pin.id} onClick={() => onSelect(pin.version, pin)}>
           <span className="card-title">{pin.id} · {pin.row || pin.section} · v{pin.version} <ArrowUpRight size={16} /></span>
-          <span>{pin.text}</span>
+          <PinDetails pin={pin} />
           <small className={pin.needsHuman ? 'card-revision' : ''}>
-            <MapPin size={14} />{pin.needsHuman ? 'Needs revision' : 'Ready for lead review'}
+            <MapPin size={14} />{pin.needsHuman ? 'Needs revision' : 'Awaiting lead to start build'}
           </small>
           {pin.needsHuman && <span>{pin.needsHuman}</span>}
         </button>
@@ -98,6 +137,10 @@ export function Board({ room, onSelect }: { room: Room; onSelect: (n: number, pi
     ],
     room.building ? [
       <article className="board-card" key="building">
+        {activePin && <>
+          <h3>{activePin.id} · {activePin.row || activePin.section} · v{activePin.version}</h3>
+          <PinDetails pin={activePin} />
+        </>}
         <small>{latest && <Portrait actor={latest.agent} />}{latest?.agent ?? 'Agents'}</small>
         <h3>{latest?.text ?? 'Working…'}</h3>
       </article>,

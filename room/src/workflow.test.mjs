@@ -459,6 +459,59 @@ test('illustration generation requires live mode and remains a draft until the c
   assert.deepEqual(room.snapshot(), before);
 });
 
+test('a generated pin cannot be signed off on its base version, even after a revision and restart', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  const old = room.html(1);
+  provider(t, [
+    { tasks: [], clarification: 'Upload your file or choose Generate illustration.' },
+    { background: '#ffbbcc', shapes: Array(6).fill(['rect', '#001122', 1, 2, 20, 40]) },
+    { useAttachment: true, tasks: [] },
+  ]);
+  const text = 'Use a photo of my cafe from outside';
+  const send = { type: 'dispatch_comment', commentId: 'K1', seenText: text };
+  const approve = { type: 'approve_version', version: 1, seenVersion: 1 };
+  await act(room, { type: 'comment', text, version: 1, section: 'hero' });
+  await act(room, send);
+  await assert.rejects(act(room, approve), { status: 409, message: /K1.*v1/ });
+  const image = await room.generate({ text });
+  await act(room, { type: 'edit_comment', commentId: 'K1', text, attachmentId: image.id });
+  const saved = room.snapshot();
+  const again = new Room('cafe', dirname(room.dir));
+  await assert.rejects(act(again, approve), (error) => {
+    assert.equal(error.status, 409);
+    assert.deepEqual(error.room, saved);
+    return true;
+  });
+  assert.deepEqual(again.snapshot(), saved);
+  assert.equal(again.html(1), old);
+  await act(again, { ...send, seenAttachmentId: image.id });
+  assert.equal(again.state.current, 2);
+  assert.equal(again.state.versions[2].forComment, 'K1');
+  assert.equal(again.state.comments[0].resolvedIn, 2);
+  assert.equal(heroMedia(again.html(2)).mediaId, image.id);
+  assert.deepEqual(again.state.approvals, []);
+  await act(again, { type: 'approve_version', version: 2 });
+  assert.deepEqual(again.state.approvals.map((a) => a.version), [2]);
+  assert.match(again.state.activity.at(-1).text, /Approved v2 for K1/);
+  assert.equal(again.state.waitingOn, 'nobody');
+});
+
+test('a later pin on a signed page never reopens its approval or inherits it', async (t) => {
+  const room = fresh(t);
+  await build(room);
+  const approve = { type: 'approve_version', version: 1 };
+  await act(room, approve);
+  await act(room, { type: 'comment', version: 1, section: 'hero', text: 'Make this green' });
+  const before = room.snapshot();
+  await act(room, approve);
+  assert.deepEqual(room.snapshot(), before);
+  await act(room, { type: 'dispatch_comment', commentId: 'K1' });
+  assert.equal(room.state.current, 2);
+  assert.deepEqual(room.state.approvals.map((a) => a.version), [1]);
+  assert.equal(room.state.waitingOn, 'client');
+});
+
 test('a live greeting keeps the client in control and the next request clears the reply', async (t) => {
   const text = 'Hi! Which hours would you like to change?';
   provider(t, [{ tasks: [], clarification: text }, { tasks: [sundayTask] }]);

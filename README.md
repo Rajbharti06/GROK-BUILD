@@ -38,6 +38,8 @@ Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view
 
 **Try a color change.** Pin the café banner and write `Make it look different and green`. The lead selects **Send to agents** once. The Planner chooses a theme, and the server applies the [approved styles](room/src/theme.mjs). Argus checks the color and reruns the existing checks. Earlier versions and their approvals stay intact. Other hero choices are blue, rose, amber, plum and classic.
 
+**Follow a pin on the Project board.** A pin starts in **To do** on the page where the client left it. The lead chooses **Send to agents** to start the build. The new version appears in **In review** with the pin ID and any attachment. The client previews and approves that version to move the card to **Done**. A pending pin blocks new sign-off on its original page. Earlier approvals stay attached to their own versions.
+
 If the Planner needs more detail or cannot support a pin, the reason stays on that pin. Either person can select **Revise pin** and **Save revision**. The lead can then review the new wording and send it.
 
 **Use your own café photo or video.** Choose **Attach file** in a request, a new pin or **Revise pin**. Select a JPEG, PNG, WebP, MP4 or WebM, then check the preview. For a banner request, the lead reviews the file and chooses **Approve & build**. On a banner pin the lead chooses **Send to agents** once. If Dispatch asks for a missing photo, attach it and choose **Save revision** without retyping the pin. Videos use the browser’s codecs and playback controls. Files attached to other sections and PDF or TXT documents are references for the lead.
