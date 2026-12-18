@@ -37,7 +37,7 @@ try {
 
   browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' })
   const errors = []
-  async function session(role, width, height) {
+  async function session(role, width, height, delayed = false) {
     const mobile = role === 'client'
     const context = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile })
     // A build with VITE_ROOM_URL set must not send actions to another room.
@@ -46,10 +46,11 @@ try {
     page.setDefaultTimeout(10000)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('response', (res) => {
+      if (delayed && res.status() === 409 && res.url() === origin + '/room/cafe/actions') return
       if (res.status() >= 400) errors.push(res.status() + ' ' + res.url())
     })
     await page.goto(origin + '/room/cafe?as=' + role)
-    await sunday(page, 0).getByText('Closed').waitFor()
+    await sunday(page, delayed ? 1 : 0).getByText(delayed ? '09:00–14:00' : 'Closed').waitFor()
     return page
   }
 
@@ -77,6 +78,21 @@ try {
   const row = sunday(client, 1)
   await row.getByText('09:00–14:00').waitFor()
   assert.equal(await client.locator('iframe').getAttribute('sandbox'), 'allow-same-origin')
+  // A third client really submits v1, but its request reaches the server after v2.
+  // Delay only the request in transit. Both the conflict and its snapshot come from the server.
+  const slow = await session('client', 390, 844, true)
+  const endpoint = origin + '/room/cafe/actions'
+  const { promise: held, resolve: release } = Promise.withResolvers()
+  await slow.route(endpoint, async (route) => {
+    await held
+    await route.continue()
+  })
+  const posted = slow.waitForRequest(endpoint)
+  const result = slow.waitForResponse(endpoint, { timeout: 30000 })
+  await button(slow, 'Approve v1').tap()
+  const pending = (await posted).postDataJSON()
+  assert.equal(pending.type, 'approve_version')
+  assert.equal(pending.seenVersion, 1)
   await button(client, 'Add pin').tap()
   // The overlay and iframe share an origin. Measure the live row, not a hardcoded screen position.
   const position = await row.getByText('Sunday', { exact: true }).evaluate((cell) => {
@@ -91,6 +107,15 @@ try {
   await button(lead, 'Send to agents').click()
 
   await sunday(client, 2).getByText('09:00–16:00').waitFor()
+  release()
+  const response = await result
+  assert.equal(response.status(), 409)
+  const conflict = await response.json()
+  assert.equal(conflict.room.current, 2)
+  assert.deepEqual(conflict.room.approvals, [])
+  await slow.getByRole('alert').filter({ hasText: /newer version/ }).waitFor()
+  await sunday(slow, 2).getByText('09:00–16:00').waitFor()
+  await slow.context().close()
   await client.getByText('Sunday closing time · 14:00 → 16:00').waitFor()
   await client.getByText(/replaced by C/).waitFor()
   await client.getByText('resolved in v2 ✓').waitFor()
@@ -129,7 +154,7 @@ try {
   await button(lead, 'Retry').waitFor()
   assert.equal(await client.getByLabel('Preview version').inputValue(), '0')
   assert.deepEqual(errors, [])
-  console.log('Passed live mobile client and desktop lead flow through approval and reset.')
+  console.log('Passed mobile client, desktop lead, delayed approval (409), sign-off, reset and blocked retry.')
 } finally {
   await browser?.close()
   if (server?.kill()) await once(server, 'exit')

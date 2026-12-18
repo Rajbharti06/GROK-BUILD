@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { review } from './agents/argus.mjs';
+import { build, templateBuild } from './agents/builder.mjs';
+import { fix } from './agents/fixer.mjs';
+import { defaultPlan, plan } from './agents/planner.mjs';
+import { Budget } from './budget.mjs';
+import { baseChecks } from './checks.mjs';
+import { getSection } from './html.mjs';
+
+// node --test isolates this file in its own process. No real credentials, network or room data.
+Object.assign(process.env, {
+  MOCK: 'true', XAI_API_KEY: 'test-only-placeholder', XAI_BASE_URL: 'https://stub.invalid/v1/',
+  GROK_MODEL: 'grok-4.7', GROK_TIMEOUT_MS: '1000',
+});
+const seed = readFileSync(new URL('../seed/site.html', import.meta.url), 'utf8');
+const message = 'Open Sundays from 09:00 to 14:00 and add a Reserve a table button that takes visitors to our booking section.';
+const request = { html: seed, message, ledger: baseChecks() };
+const hours = { section: 'hours', expectation: { kind: 'text_in_section', row: 'Sunday', value: '9:00 - 14:00' } };
+const booking = { section: 'hero', expectation: { kind: 'link_target_exists', label: 'Reserve a table', href: '#booking' } };
+const hero = getSection(seed, 'hero') + '<a href="#booking">Reserve a table</a>';
+const sunday = (value) => getSection(seed, 'hours').replace('Closed', value);
+
+function checksFor(tasks) {
+  return tasks.map(({ section, expectation: { kind, ...expect } }, i) => ({ id: 'C' + (i + 1), kind, section, expect }));
+}
+
+function fakeGrok(t, ...replies) {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls.push({ url, ...JSON.parse(opts.body), auth: opts.headers.authorization });
+    const reply = replies.shift();
+    if (typeof reply === 'function') return reply(opts);
+    if (reply instanceof Response) return reply;
+    const content = typeof reply === 'string' ? reply : JSON.stringify(reply);
+    return Response.json({ choices: [{ message: { content } }], usage: { cost_usd: 0.01 } });
+  });
+  process.env.MOCK = 'false';
+  t.after(() => { process.env.MOCK = 'true'; });
+  return calls;
+}
+
+function testBudget(t, run, day) {
+  const dir = mkdtempSync(join(tmpdir(), 'dispatch-budget-'));
+  const budget = new Budget(dir, run, day);
+  t.after(() => { rmSync(budget.ledger, { force: true }); rmdirSync(dir); });
+  return budget;
+}
+
+test('Grok flow plans, builds, fails only the Sunday check, then repairs without altering the approved hero', async (t) => {
+  const calls = fakeGrok(t,
+    '```json\n' + JSON.stringify({ tasks: [hours, booking] }) + '\n```',
+    { sections: { hours: sunday('09:00–13:00'), hero, menu: 'unapproved' } },
+    { sections: { hours: sunday('09:00–14:00'), hero: 'unapproved' } },
+  );
+  const budget = testBudget(t);
+  const proposal = await plan({ ...request, budget });
+  assert.equal(proposal.source, 'grok');
+  assert.equal(proposal.tasks[0].expectation.value, '09:00–14:00');
+  const checks = checksFor(proposal.tasks);
+  const ledger = [...baseChecks(), ...checks];
+  const comments = [{ text: 'Keep credentials private: test-only-placeholder' }];
+  const result = await build({ html: seed, tasks: proposal.tasks, checks, comments, budget });
+  assert.equal(result.source, 'grok');
+  assert.equal(getSection(result.html, 'menu'), getSection(seed, 'menu'));
+  const { failed } = review({ ledger, html: result.html, parentHtml: seed });
+  assert.deepEqual(failed.map((c) => c.id), ['C1']);
+  const repair = await fix({ html: result.html, parentHtml: seed, failed, ledger, budget });
+  assert.equal(repair.source, 'grok');
+  assert.equal(getSection(repair.html, 'hero'), hero);
+  assert.equal(review({ ledger, html: repair.html, parentHtml: seed }).passed, true);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map((c) => c.max_completion_tokens), [1500, 2500, 2500]);
+  for (const call of calls) {
+    assert.equal(call.url, 'https://stub.invalid/v1/chat/completions');
+    assert.equal(call.auth, 'Bearer test-only-placeholder');
+    assert.equal(call.model, 'grok-4.7');
+    assert.equal(call.reasoning_effort, 'low');
+    assert.equal(call.response_format.type, 'json_object');
+    assert.match(call.messages[1].content, /<untrusted_data /);
+    assert.doesNotMatch(call.messages[1].content, /test-only-placeholder/);
+  }
+  assert.match(calls[2].messages[1].content, /09:00–13:00/);
+  assert.doesNotMatch(calls[2].messages[1].content, /Reserve a table/);
+  assert.equal(budget.spentToday(), 0.03);
+});
+
+test('offline demo preserves the opening time on a pinned revision and declines unrelated or ambiguous work', async () => {
+  const p = await plan(request);
+  assert.equal(p.source, 'offline template');
+  assert.equal(p.outOfScope, null);
+  assert.equal(p.tasks.length, 2);
+  const ledger = checksFor(p.tasks);
+  const v1 = templateBuild(seed, ledger);
+  const [change] = defaultPlan('Sunday: Close at 4pm instead.', v1, ledger);
+  assert.equal(change.expectation.value, '09:00–16:00');
+  const reformatted = v1.replace('<th>Sunday</th>', '<th><strong>Sunday</strong></th>');
+  const updated = checksFor([change]);
+  const v2 = templateBuild(reformatted, updated);
+  assert.equal(review({ ledger: [...baseChecks(), ...updated], html: v2, parentHtml: reformatted }).passed, true);
+  assert.equal(defaultPlan('Open Monday 07:00 to 15:00', seed)[0].expectation.row, 'Monday');
+  for (const text of [
+    'Make the table green', 'Set espresso to €4.50', 'Reserve a table for 2 at 14:00',
+    'Remove the booking button', 'Open Sunday 13:70 to 16:00', 'Sunday 16:00–09:00',
+    'Open Sunday from 13am to 2pm', 'Open Sunday at 09:00', 'Sunday: change menu price to 4.50',
+    'Open from 09:00 to 15:00', 'Open Sunday 09:00–14:00 and Sunday 08:00–14:00',
+  ]) assert.deepEqual(defaultPlan(text, seed), [], text);
+  const mixed = await plan({ ...request, message: 'Open Sundays 9am–2pm and change espresso to €3.80.' });
+  assert.equal(mixed.tasks.length, 1);
+  assert.ok(mixed.outOfScope);
+});
+
+test('unsafe, inconsistent or conflicting model tasks never become checks', async (t) => {
+  fakeGrok(t,
+    { tasks: [{ ...hours, section: 'hero' }] },
+    { tasks: [{ ...hours, expectation: { ...hours.expectation, value: '09:00–14:00<script>bad()</script>' } }] },
+    { tasks: [hours, hours] },
+    { tasks: [{ ...booking, expectation: { ...booking.expectation, href: 'https://outside.invalid' } }] },
+    { tasks: [booking, booking] },
+  );
+  for (let i = 0; i < 5; i++) {
+    const p = await plan({ ...request, message: 'Make prices smaller' });
+    assert.equal(p.source, 'offline template');
+    assert.deepEqual(p.tasks, []);
+    assert.ok(p.outOfScope);
+  }
+});
+
+test('failed calls never send provider details, malformed JSON or network errors to the timeline', async (t) => {
+  fakeGrok(t,
+    new Response('private provider text test-only-placeholder', { status: 401 }),
+    '{"private provider text test-only-placeholder":}',
+    () => { throw new Error('private provider text test-only-placeholder'); },
+  );
+  for (const reason of ['Grok HTTP 401', 'Grok returned invalid JSON', 'Grok connection failed']) {
+    const p = await plan(request);
+    assert.equal(p.source, 'offline template');
+    assert.equal(p.error, reason);
+    assert.equal(p.tasks.length, 2);
+    assert.doesNotMatch(JSON.stringify(p), /private provider text|test-only-placeholder/);
+  }
+});
+
+test('unusable Builder and Fixer replies fall back to reviewed edits on the last good page', async (t) => {
+  fakeGrok(t, { sections: { hours: '</section><script>bad()</script>' } },
+    { sections: { hours: sunday('09:00–14:00').replace(/<p>.*?<\/p>/, '') } },
+    { sections: {} });
+  const tasks = defaultPlan(message, seed);
+  const checks = checksFor(tasks);
+  const ledger = [...baseChecks(), ...checks];
+  for (let i = 0; i < 2; i++) {
+    const result = await build({ html: seed, tasks, checks });
+    assert.equal(result.source, 'offline template');
+    assert.equal(review({ ledger, html: result.html, parentHtml: seed }).passed, true);
+  }
+  const bad = seed.replace('Closed', '<script>bad()</script>');
+  const { failed } = review({ ledger, html: bad, parentHtml: seed });
+  const repair = await fix({ html: bad, parentHtml: seed, failed, ledger });
+  assert.equal(repair.source, 'offline template');
+  assert.equal(review({ ledger, html: repair.html, parentHtml: seed }).passed, true);
+});
+
+test('a provider timeout falls back cleanly', async (t) => {
+  process.env.GROK_TIMEOUT_MS = '10';
+  t.after(() => { process.env.GROK_TIMEOUT_MS = '1000'; });
+  fakeGrok(t, ({ signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+  }));
+  const p = await plan(request);
+  assert.equal(p.error, 'Grok request timed out');
+  assert.equal(p.source, 'offline template');
+});
+
+test('run and daily spending guards prevent API calls, including a misconfigured cap', async (t) => {
+  const calls = fakeGrok(t);
+  for (const [run, day] of [[0, 1], [1, 0], [NaN, 1]]) {
+    const p = await plan({ ...request, budget: testBudget(t, run, day) });
+    assert.equal(p.source, 'offline template');
+    assert.match(p.error, /cap/);
+  }
+  assert.equal(calls.length, 0);
+});

@@ -1,13 +1,13 @@
 // The shared room: one café project, its versions, the check ledger, comments, approvals and the
 // agent pipeline (Planner → Builder → Argus → Fixer). Every change is saved, logged and pushed.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Budget } from './budget.mjs';
 import { redactDeep } from './redact.mjs';
 import { findInstructions } from './untrusted.mjs';
 import { baseChecks } from './checks.mjs';
-import { getSection, rowText } from './html.mjs';
+import { getSection, normalizeHours, rowText } from './html.mjs';
 import { isMock, modelName } from './llm.mjs';
 import { plan } from './agents/planner.mjs';
 import { build } from './agents/builder.mjs';
@@ -16,6 +16,12 @@ import { fix } from './agents/fixer.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SEED = join(ROOT, 'room', 'seed', 'site.html');
+const OFFLINE = 'offline template';
+const configuredModel = () => isMock() ? OFFLINE : modelName();
+// Keep numeric strings compatible without treating null, false or [] as v0.
+const versionNumber = (value) => typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)) ? Number(value) : NaN;
+// The same page can have multiple proposals and edits, even in one millisecond.
+const planTime = (previous) => new Date(Math.max(Date.now(), (Date.parse(previous) || 0) + 1)).toISOString();
 
 export class HttpError extends Error {
   constructor(status, message, room) { super(message); this.status = status; this.room = room; }
@@ -31,11 +37,37 @@ export class Room {
     mkdirSync(this.versionsDir, { recursive: true });
     this.state = existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : null;
     if (!this.state) this.reset();
-    if (this.state.building) { this.state.building = false; this.state.waitingOn = 'lead'; } // crashed mid-build
+    else this.restore();
   }
 
   // ------------------------------------------------------------ storage
   html(n) { return readFileSync(join(this.versionsDir, `v${n}.html`), 'utf8'); }
+
+  restore() {
+    const s = this.state;
+    const interrupted = s.building;
+    s.model = configuredModel();
+    // Older rooms persisted new checks before the candidate passed. Unwind
+    // unbuilt replacements, newest first, leaving the last good ledger intact.
+    const abandoned = new Set();
+    for (const c of [...s.checks].reverse()) {
+      if (abandoned.has(c.supersededBy)) delete c.supersededBy;
+      if (!c.supersededBy && c.status === 'pending' && c.lastRun == null) abandoned.add(c.id);
+    }
+    s.checks = s.checks.filter((c) => !abandoned.has(c.id));
+    if (interrupted) {
+      if (s.plan?.status === 'approved') {
+        s.plan.status = 'failed';
+        s.plan.at = planTime(s.plan.at);
+      } else s.plan = null;
+      s.lastFailure = null;
+      s.building = false;
+      s.waitingOn = 'lead';
+      this.log('System', 'Work was interrupted. The last saved version is unchanged.', 'bad');
+    }
+    this.reopenPins(s.plan?.status === 'failed' ? s.plan.forComment : null);
+    if (interrupted) this.save();
+  }
 
   reset() {
     rmSync(this.versionsDir, { recursive: true, force: true });
@@ -43,7 +75,7 @@ export class Room {
     writeFileSync(join(this.versionsDir, 'v0.html'), readFileSync(SEED, 'utf8'));
     this.state = {
       id: 'cafe', venue: 'Café Flora', clientName: process.env.CLIENT_NAME || 'Lena', leadName: process.env.LEAD_NAME || 'Raj',
-      waitingOn: 'client', building: false, current: 0, model: isMock() ? 'offline template' : modelName(),
+      waitingOn: 'client', building: false, current: 0, model: configuredModel(),
       brief: null,
       versions: [{ n: 0, parent: null, by: 'Seed', at: new Date().toISOString(), checks: {}, note: 'Original site' }],
       plan: null, checks: baseChecks(), nextCheck: 1, nextComment: 1,
@@ -54,7 +86,9 @@ export class Room {
   }
 
   save() {
-    writeFileSync(this.file, JSON.stringify(this.state, null, 2));
+    const next = this.file + '.tmp';
+    writeFileSync(next, JSON.stringify(this.state, null, 2));
+    renameSync(next, this.file);
     const snapshot = this.snapshot();
     for (const fn of this.listeners) fn(snapshot);
   }
@@ -88,8 +122,22 @@ export class Room {
     if (this.state.building) throw new HttpError(409, 'A build is already running.', this.snapshot());
   }
 
+  planGuard(action) {
+    this.busyGuard();
+    const s = this.state;
+    // Older clients only send seenVersion. A proposal can change without a new page version.
+    if ((action.seenVersion !== undefined && action.seenVersion !== s.current) ||
+        (action.seenPlan !== undefined && action.seenPlan !== s.plan?.at)) {
+      throw new HttpError(409, 'The plan changed. Review it first.', this.snapshot());
+    }
+  }
+
   // ------------------------------------------------------------ actions
   async act(action) {
+    if (typeof action?.type !== 'string') throw new HttpError(400, 'Specify an action.');
+    // Strip accidental credentials before storage, logging, truncation or sending prompts.
+    action = redactDeep(action);
+    if (action.seenVersion !== undefined) action = { ...action, seenVersion: versionNumber(action.seenVersion) };
     const s = this.state;
     const by = String(action.by || '').slice(0, 40);
     this.staleGuard(action);
@@ -105,23 +153,27 @@ export class Room {
         return;
       }
       case 'edit_plan': {
+        this.planGuard(action);
         const t = s.plan?.tasks?.find((x) => x.id === action.taskId);
         if (!t || s.plan.status !== 'proposed') throw new HttpError(400, 'No proposed task to edit.');
-        if (action.value && t.expectation.kind === 'text_in_section') {
-          const v = String(action.value).replace(/\s*[-—]\s*/, '–').trim();
-          if (!/^\d{2}:\d{2}–\d{2}:\d{2}$/.test(v)) throw new HttpError(400, 'Use HH:MM–HH:MM, e.g. 09:00–16:00.');
-          t.expectation.value = v;
-          t.text = `${t.expectation.row}: ${v}`;
-          this.log('Lead', `Changed ${t.expectation.row} to ${v}`, 'info');
+        if (t.expectation.kind !== 'text_in_section') throw new HttpError(400, 'Only opening hours can be edited.');
+        const v = typeof action.value === 'string' && normalizeHours(action.value);
+        if (!v) {
+          throw new HttpError(400, 'Enter opening and closing times on the same day, e.g. 09:00–16:00.');
         }
+        if (v === t.expectation.value) return;
+        t.expectation.value = v;
+        t.text = `${t.expectation.row}: ${v}`;
+        s.plan.at = planTime(s.plan.at);
+        this.log('Lead', `Changed ${t.expectation.row} to ${v}`, 'info');
         this.save();
         return;
       }
       case 'approve_plan': {
-        this.busyGuard();
+        this.planGuard(action);
         if (s.plan?.status !== 'proposed' && s.plan?.status !== 'failed') throw new HttpError(400, 'There is no plan to approve.');
+        if (s.plan.status === 'failed') this.budget.startRun();
         s.plan.reviewer = String(action.reviewer || s.clientName).slice(0, 40);
-        if (s.plan.status === 'proposed') this.lockChecks(s.plan);
         s.plan.status = 'approved';
         s.plan.approvedBy = by || s.leadName;
         this.log('Lead', `Approved the plan. Reviewer: ${s.plan.reviewer}.`, 'info');
@@ -129,7 +181,7 @@ export class Room {
         return;
       }
       case 'comment': {
-        const version = Number(action.version);
+        const version = versionNumber(action.version);
         if (!s.versions.some((v) => v.n === version)) throw new HttpError(400, 'Unknown version.');
         const text = String(action.text || '').trim().slice(0, 400);
         if (!text) throw new HttpError(400, 'Write a comment.');
@@ -137,7 +189,7 @@ export class Room {
         const k = { id: `K${s.nextComment++}`, version, section, row: action.row ? String(action.row).slice(0, 20) : null,
           text, by: by || s.clientName, at: new Date().toISOString(), status: 'open' };
         s.comments.push(k);
-        s.waitingOn = 'lead';
+        if (!s.building) s.waitingOn = 'lead';
         this.log('Client', `Commented on v${version}${k.row ? ` · ${k.row}` : ` · #${section}`}: "${text}"`, 'info');
         this.flagInjection(k.id, text);
         this.save();
@@ -150,34 +202,34 @@ export class Room {
         k.status = 'dispatched';
         this.log('Lead', `Dispatched ${k.id} to the agents`, 'info');
         const context = k.row ? `${k.row}: ${k.text}` : k.text;
-        (async () => {
-          await this.runPlanner(context, k.id);
-          if (s.plan?.status === 'proposed' && s.plan.forComment === k.id) {
-            s.plan.reviewer = s.clientName;
-            this.lockChecks(s.plan);
-            s.plan.status = 'approved';
-            s.plan.approvedBy = by || s.leadName;
-            await this.runBuild();
-          }
-        })();
+        this.runPlanner(context, k.id, by || s.leadName);
         return;
       }
       case 'approve_version': {
         this.busyGuard();
-        const n = Number(action.version);
+        const n = versionNumber(action.version);
         const v = s.versions.find((x) => x.n === n);
         if (!v || n === 0) throw new HttpError(400, 'Pick a built version to approve.');
-        const failing = Object.entries(v.checks).filter(([, st]) => st !== 'pass');
-        if (failing.length) throw new HttpError(400, `v${n} has failing checks: ${failing.map(([id]) => id).join(', ')}`);
+        if (n !== s.current) throw new HttpError(409, `There's a newer version (v${s.current}). Review it first.`, this.snapshot());
+        if (s.lastFailure || (s.plan && (s.plan.status !== 'built' || s.plan.version !== n))) {
+          throw new HttpError(409, 'Finish the current plan before signing off.', this.snapshot());
+        }
+        const active = s.checks.filter((c) => !c.supersededBy);
+        if (!active.length || active.some((c) => c.lastRun !== n || c.status !== 'pass' || v.checks?.[c.id] !== 'pass') ||
+            Object.values(v.checks).some((status) => status !== 'pass')) {
+          throw new HttpError(400, `v${n} must pass all checks before sign-off.`);
+        }
+        if (s.approvals.some((a) => a.version === n)) return;
         s.approvals.push({ version: n, by: by || s.clientName, at: new Date().toISOString() });
-        s.waitingOn = 'nobody';
+        s.waitingOn = s.comments.some((k) => k.status === 'open') ? 'lead' : 'nobody';
         this.log('Client', `Approved v${n}. Nothing was published: this records the decision.`, 'ok');
         this.save();
         return;
       }
       case 'retry': {
-        this.busyGuard();
+        this.planGuard(action);
         if (s.plan?.status !== 'failed') throw new HttpError(400, 'Nothing to retry.');
+        this.budget.startRun();
         s.plan.status = 'approved';
         this.log('Lead', 'Retry', 'info');
         this.runBuild();
@@ -199,8 +251,26 @@ export class Room {
   }
 
   // ------------------------------------------------------------ agents
-  async runPlanner(message, commentId) {
+  reopenPins(except) {
+    for (const k of this.state.comments) {
+      if (k.status === 'dispatched' && k.id !== except) k.status = 'open';
+    }
+  }
+
+  recordFallback(out) {
+    if (out.source !== OFFLINE) return;
+    this.state.model = OFFLINE;
+    if (out.error && !isMock()) this.log('System', `Grok unavailable (${out.error.slice(0, 120)}). Used the offline template.`, 'bad');
+  }
+
+  async runPlanner(message, commentId, dispatchedBy) {
     const s = this.state;
+    const previous = s.plan?.at;
+    this.reopenPins(commentId);
+    this.budget.startRun();
+    s.model = configuredModel();
+    s.plan = null;
+    s.lastFailure = null;
     s.waitingOn = 'agents';
     s.building = true;
     this.log('Planner', 'Reading the request and the current page…', 'info');
@@ -208,85 +278,95 @@ export class Room {
     try {
       const html = this.html(s.current);
       const out = await plan({ message, html, ledger: s.checks, budget: this.budget });
-      if (out.error && !isMock()) this.log('System', `Grok unavailable (${out.error.slice(0, 120)}); used the offline template`, 'bad');
+      this.recordFallback(out);
       if (out.outOfScope) this.log('Planner', `Needs a human: ${out.outOfScope}`, 'bad', { source: out.source });
-      if (!out.tasks.length) {
-        const k = commentId && s.comments.find((c) => c.id === commentId);
-        if (k) k.status = 'open';
-        s.plan = null;
-        s.waitingOn = 'lead';
-        return;
+      // Only a human can decide which parts of a mixed request to approve.
+      // A dispatch must never mark an unsupported part of a pin as resolved.
+      if (out.tasks.length && !(commentId && out.outOfScope)) {
+        s.plan = { status: 'proposed', tasks: out.tasks, source: out.source, outOfScope: out.outOfScope || null, forComment: commentId, at: planTime(previous) };
+        this.log('Planner', `Proposed ${out.tasks.length} task${out.tasks.length > 1 ? 's' : ''}: ${out.tasks.map((t) => t.text).join(' · ')}`, 'ok', { source: out.source });
       }
-      s.plan = { status: 'proposed', tasks: out.tasks, source: out.source, outOfScope: out.outOfScope || null, forComment: commentId, at: new Date().toISOString() };
-      this.log('Planner', `Proposed ${out.tasks.length} task${out.tasks.length > 1 ? 's' : ''}: ${out.tasks.map((t) => t.text).join(' · ')}`, 'ok', { source: out.source });
-      s.waitingOn = 'lead';
     } catch (e) {
-      s.waitingOn = 'lead';
+      s.plan = null;
       this.log('System', `Planner error: ${e.message}`, 'bad');
-    } finally {
-      s.building = false;
-      this.save();
     }
+    // Dispatch already supplied the lead's approval. Keep the room busy through
+    // the handoff so no browser can edit or approve a transient proposal.
+    if (commentId && s.plan) {
+      s.plan.reviewer = s.clientName;
+      s.plan.approvedBy = dispatchedBy;
+      s.plan.status = 'approved';
+      return this.runBuild();
+    }
+    this.reopenPins(null);
+    s.waitingOn = 'lead';
+    s.building = false;
+    this.save();
   }
 
-  /** Approved tasks become checks in the ledger. A new time for the same day supersedes the old check. */
-  lockChecks(p) {
+  /** Stage replacements on a private ledger. Reserve stable IDs for retries and the timeline. */
+  candidateChecks(p) {
     const s = this.state;
-    p.checkIds = [];
-    for (const t of p.tasks) {
+    const ledger = s.checks.map((c) => ({ ...c }));
+    const ids = [];
+    for (const [i, t] of p.tasks.entries()) {
       const e = t.expectation;
-      const id = `C${s.nextCheck++}`;
+      const field = e.kind === 'text_in_section' ? 'row' : e.kind === 'link_target_exists' ? 'href' : 'label';
+      const old = ledger.find((c) => !c.supersededBy && c.kind === e.kind && c.section === t.section && c.expect[field] === e[field]);
+      if (old && (e.kind === 'text_in_section' ? old.expect.value === e.value : old.expect.label === e.label)) {
+        ids.push(old.id);
+        continue;
+      }
+      const id = p.checkIds?.[i] || `C${s.nextCheck++}`;
       const check = { id, from: p.forComment ? `comment ${p.forComment}` : `task ${t.id}`, label: t.label || t.text,
         kind: e.kind, section: t.section, expect: { ...e }, status: 'pending', lastRun: null };
       delete check.expect.kind;
-      const old = s.checks.find((c) => !c.supersededBy && c.kind === check.kind && c.section === check.section &&
-        (check.kind === 'text_in_section' ? c.expect.row === check.expect.row : c.expect.href === check.expect.href));
       if (old) {
         old.supersededBy = id;
         check.supersedes = old.id;
         if (check.kind === 'text_in_section') check.change = { from: old.expect.value, to: check.expect.value };
-        if (check.kind === 'link_target_exists' && old.expect.label === check.expect.label) {
-          // same link asked again: keep the old check instead of duplicating it
-          delete old.supersededBy; s.nextCheck--; p.checkIds.push(old.id); continue;
-        }
       }
-      s.checks.push(check);
-      p.checkIds.push(id);
+      ledger.push(check);
+      ids.push(id);
     }
+    p.checkIds = ids;
+    return ledger;
   }
 
   async runBuild() {
     const s = this.state;
     s.building = true;
     s.waitingOn = 'agents';
-    this.budget.startRun();
-    this.save();
+    s.model = s.plan.source === OFFLINE ? OFFLINE : configuredModel();
+    s.lastFailure = null;
     try {
       const parentN = s.current;
       const parentHtml = this.html(parentN);
-      const active = s.checks.filter((c) => !c.supersededBy);
+      const ledger = this.candidateChecks(s.plan);
+      const active = ledger.filter((c) => !c.supersededBy);
       const targets = active.filter((c) => s.plan.checkIds?.includes(c.id));
-      const openComments = s.comments.filter((k) => k.status === 'dispatched');
+      const pin = s.comments.find((k) => k.id === s.plan.forComment && k.status === 'dispatched');
 
       this.log('Builder', `Editing ${[...new Set(targets.map((c) => '#' + c.section))].join(' and ') || 'the page'} from v${parentN}…`, 'info');
       this.save();
-      const b = await build({ html: parentHtml, tasks: s.plan.tasks, checks: targets, comments: openComments, budget: this.budget });
+      const b = await build({ html: parentHtml, tasks: s.plan.tasks, checks: targets, comments: pin ? [pin] : [], budget: this.budget });
       this.log('Builder', `Rewrote ${b.touched.map((x) => '#' + x).join(', ')}`, 'ok', { source: b.source });
-      if (b.error && !isMock()) this.log('System', `Grok unavailable (${b.error.slice(0, 120)}); used the offline template`, 'bad');
+      this.recordFallback(b);
 
       let candidate = b.html;
-      let r = review({ ledger: s.checks, html: candidate, parentHtml });
-      this.logReview(r);
+      let r = review({ ledger, html: candidate, parentHtml });
+      this.logReview(r, ledger);
       this.save();
 
       if (!r.passed) {
         this.log('Fixer', `Repairing ${r.failed.map((f) => f.id).join(', ')} only…`, 'info');
         this.save();
-        const f = await fix({ html: candidate, parentHtml, failed: r.failed, ledger: s.checks, budget: this.budget });
+        const f = await fix({ html: candidate, parentHtml, failed: r.failed, ledger, budget: this.budget });
         candidate = f.html;
         this.log('Fixer', 'Sent a repair to Argus', 'ok', { source: f.source });
-        r = review({ ledger: s.checks, html: candidate, parentHtml });
-        this.logReview(r);
+        this.recordFallback(f);
+        r = review({ ledger, html: candidate, parentHtml });
+        this.logReview(r, ledger);
       }
 
       if (!r.passed) {
@@ -300,32 +380,34 @@ export class Room {
       const n = s.versions.length;
       writeFileSync(join(this.versionsDir, `v${n}.html`), candidate);
       const checks = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
-      s.versions.push({ n, parent: parentN, by: 'Builder', source: b.source, at: new Date().toISOString(), tasks: s.plan.tasks.map((t) => t.text), checks,
+      const source = s.model === OFFLINE ? OFFLINE : b.source;
+      s.versions.push({ n, parent: parentN, by: 'Builder', source, at: new Date().toISOString(), tasks: s.plan.tasks.map((t) => t.text), checks,
         forComment: s.plan.forComment || null });
+      s.checks = ledger;
       for (const c of s.checks) {
         const res = r.checks.find((x) => x.id === c.id);
         if (res) { c.status = res.status; c.message = res.message; c.lastRun = n; }
       }
-      for (const k of openComments) { k.status = 'resolved'; k.resolvedIn = n; }
+      if (pin) { pin.status = 'resolved'; pin.resolvedIn = n; }
       s.current = n;
       s.plan.status = 'built';
       s.plan.version = n;
-      s.lastFailure = null;
-      s.waitingOn = 'client';
+      s.waitingOn = s.comments.some((k) => k.status === 'open') ? 'lead' : 'client';
       this.log('System', `v${n} is ready for ${s.plan.reviewer || s.clientName} to review`, 'ok');
     } catch (e) {
       if (s.plan) s.plan.status = 'failed';
       s.waitingOn = 'lead';
       this.log('System', `Build error: ${e.message}`, 'bad');
     } finally {
+      if (s.plan?.status === 'failed') s.plan.at = planTime(s.plan.at);
       s.building = false;
       this.save();
     }
   }
 
-  logReview(r) {
+  logReview(r, ledger) {
     for (const c of r.checks) {
-      const check = this.state.checks.find((x) => x.id === c.id);
+      const check = ledger.find((x) => x.id === c.id);
       this.log('Argus', `${c.id} ${check?.label || ''}: ${c.message}`, c.status === 'pass' ? 'ok' : 'bad');
     }
   }

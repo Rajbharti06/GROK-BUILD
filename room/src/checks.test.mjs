@@ -49,3 +49,25 @@ test('time extraction', () => {
   assert.deepEqual(extractTimes('close at 4pm'), ['16:00']);
   assert.deepEqual(extractTimes('2,000 boxes'), []);
 });
+
+test('markup must stay within the editable sections and use only allowed attributes', () => {
+  const [C0] = baseChecks();
+  const hero = getSection(seed, 'hero');
+  for (const bad of [
+    '</section><script>bad()</script><section>',
+    '<p style="display:none">hidden</p>', '<div/onload="bad()">Click</div>',
+    '<a href="#booking" href="#hours">Bad</a>', '<button formaction="other">Bad</button>',
+    '<p><strong>Broken</p>', '<a href="#unknown">Bad</a>',
+  ]) {
+    assert.equal(runCheck(C0, setSection(seed, 'hero', hero + bad), seed).status, 'fail', bad);
+  }
+  assert.equal(runCheck(C0, setSection(seed, 'hero', hero + '<br/><a href="#booking">Reserve a table</a>'), seed).status, 'pass');
+});
+
+test('reject conflicting hours and misleading booking labels', () => {
+  assert.equal(runCheck(C1, sunday('09:00–14:00 or 10:00–18:00')).status, 'fail');
+  const twice = sunday('09:00–14:00').replace('</table>', '<tr><th>Sunday</th><td>Closed</td></tr></table>');
+  assert.equal(runCheck(C1, twice).status, 'fail');
+  const bad = setSection(seed, 'hero', '<a href="#booking">Do not Reserve a table</a>');
+  assert.equal(runCheck(C2, bad).status, 'fail');
+});

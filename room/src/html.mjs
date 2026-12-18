@@ -33,17 +33,27 @@ export function normTime(s) {
     .toLowerCase();
 }
 
+/** The café opens and closes on the same calendar day. */
+export function normalizeHours(value) {
+  const range = normTime(value).replace('-', '–');
+  const [start, end] = range.split('–');
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d–(?:[01]\d|2[0-3]):[0-5]\d$/.test(range) || start >= end) return null;
+  return range;
+}
+
 /** Text of the table row whose header cell is `label` (e.g. "Sunday"), or null. */
 export function rowText(sectionHtml, label) {
   const rows = String(sectionHtml ?? '').match(/<tr\b[\s\S]*?<\/tr>/gi) || [];
+  let value = null;
   for (const r of rows) {
     const cells = r.match(/<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi) || [];
     if (!cells.length) continue;
     if (textOf(cells[0]).toLowerCase() === label.toLowerCase()) {
-      return textOf(cells.slice(1).join(' '));
+      if (value !== null || cells.length !== 2) return null;
+      value = textOf(cells[1]);
     }
   }
-  return null;
+  return value;
 }
 
 /** First two HH:MM times in a sentence, used by the offline template and plan fallback. */

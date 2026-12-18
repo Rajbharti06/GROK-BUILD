@@ -23,7 +23,7 @@ async function act(type, body = {}) {
   const by = ROLE === 'client' ? R?.clientName : R?.leadName;
   const r = await fetch(`/room/${ROOM}/actions`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type, by, seenVersion: R?.current ?? 0, ...body }),
+    body: JSON.stringify({ type, by, seenVersion: R?.current ?? 0, seenPlan: R?.plan?.at, ...body }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -50,14 +50,23 @@ async function poll() {
 // agent-written HTML inert while #booking links still scroll inside the frame.
 const pages = new Map();
 async function loadFrame(frame, n) {
-  frame.dataset.v = n;
   const key = `${n}@${R.versions.find((v) => v.n === n)?.at}`; // reset reuses numbers
   if (!pages.has(key)) {
     const r = await fetch(`/room/${ROOM}/v/${n}`);
     if (!r.ok) return;
     pages.set(key, await r.text());
   }
-  if (frame.dataset.v === String(n)) frame.srcdoc = pages.get(key);
+  if (frame.dataset.key !== key) return;
+  frame.onload = () => {
+    const doc = frame.contentDocument;
+    doc?.addEventListener('click', (e) => {
+      const link = e.target.closest('a[href^="#"]');
+      if (!link) return;
+      e.preventDefault();
+      doc.getElementById(link.hash.slice(1))?.scrollIntoView();
+    });
+  };
+  frame.srcdoc = pages.get(key);
 }
 
 // ------------------------------------------------------------------ render
@@ -80,7 +89,7 @@ function checkLine(c, status, plain) {
       ? changeLabel(c)
       : `${esc(c.expect.row)} hours · <span class="chg">${esc(c.expect.value)}</span>`;
   } else if (c.kind === 'link_target_exists') {
-    label = `“${esc(c.expect.label)}” goes to the booking section`;
+    label = `“${esc(c.expect.label)}” goes to the ${esc(c.expect.href.slice(1))} section`;
   } else if (c.kind === 'unchanged') {
     label = plain ? 'Menu and weekday hours · unchanged' : esc(c.label);
   } else if (c.kind === 'safe_markup') {
@@ -137,7 +146,7 @@ function render(state) {
   const already = R.approvals.some((a) => a.version === sel);
   btn.classList.toggle('hidden', ROLE !== 'client' || sel === 0);
   btn.textContent = already ? `Approved v${sel}` : `Approve v${sel}`;
-  btn.disabled = !allPass || already || R.building;
+  btn.disabled = !allPass || already || R.building || sel !== R.current || (R.plan && R.plan.status !== 'built');
 
   // panels
   $('#clientPanel').classList.toggle('hidden', ROLE !== 'client');
@@ -181,9 +190,13 @@ function renderLead() {
 
   const p = R.plan;
   let plan = '<h3>Plan</h3>';
-  if (!p) plan += '<p class="muted">The Planner will propose tasks here.</p>';
+  if (!p) {
+    const last = R.activity.findLast((event) => event.agent === 'Planner');
+    plan += '<p class="muted">' + (last?.text.startsWith('Needs a human') ? esc(last.text) : 'The Planner will propose tasks here.') + '</p>';
+  }
   else {
     plan += `<p class="muted">Status: <b>${esc(p.status)}</b>${p.forComment ? ` · from ${esc(p.forComment)}` : ''} · <span class="src">${esc(p.source)}</span></p>`;
+    if (p.outOfScope) plan += '<p class="muted">Needs a human — ' + esc(p.outOfScope) + '</p>';
     plan += p.tasks.map((t) => `
       <div class="task">
         <div class="t">${esc(t.id)} · ${esc(t.text)}</div>
@@ -220,16 +233,27 @@ document.addEventListener('click', async (e) => {
       if (await act('comment', { version: sel, section, row: row || null, text })) { $('#commentText').value = ''; toast(`Comment sent on v${sel}`); }
       break;
     }
-    case 'approvePlan': t.disabled = true; await act('approve_plan', { reviewer: $('#reviewer')?.value }); break;
+    case 'approvePlan': {
+      const reviewer = $('#reviewer')?.value;
+      const edits = [...document.querySelectorAll('[data-edit]')].map((input) => ({ taskId: input.dataset.edit, value: input.value }));
+      t.disabled = true;
+      for (const edit of edits) {
+        const previous = R.plan?.tasks.find((task) => task.id === edit.taskId);
+        if (previous?.expectation.value !== edit.value && !await act('edit_plan', edit)) {
+          t.disabled = false;
+          return;
+        }
+      }
+      if (!await act('approve_plan', { reviewer })) t.disabled = false;
+      break;
+    }
     case 'retry': t.disabled = true; await act('retry'); break;
     case 'approve': t.disabled = true; await act('approve_version', { version: sel }); break;
     case 'reset': if (confirm('Reset the demo room to the original site?')) await act('reset'); break;
   }
 });
-document.addEventListener('change', async (e) => {
-  if (e.target.id === 'compare') return render(R);
-  const id = e.target.dataset?.edit;
-  if (id) await act('edit_plan', { taskId: id, value: e.target.value });
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'compare') render(R);
 });
 
 connect();

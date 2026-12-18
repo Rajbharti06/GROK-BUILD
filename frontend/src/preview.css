@@ -203,8 +203,6 @@
   transform: translate(-10%, -90%);
 }
 .pv-marker {
-  width: 30px;
-  height: 30px;
   transform: translateY(-50%);
   color: white;
   font-size: 11px;

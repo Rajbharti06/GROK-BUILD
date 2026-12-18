@@ -1,17 +1,30 @@
 import { useState } from 'react'
-import { ArrowUp, Check, CircleCheck, ClipboardList, ListChecks, MapPin, MessageSquare, RotateCw, Send } from 'lucide-react'
+import { ArrowUp, Check, CircleCheck, ClipboardList, ListChecks, LoaderCircle, MapPin, MessageSquare, RotateCw, Send } from 'lucide-react'
 import { checkLabel, type Action, type Comment, type Plan, type Room, type Version, type Who } from './api'
 import './review.css'
 
 type Controls = {
   busy: boolean
-  onAction: (action: Action) => Promise<boolean>
+  onAction: (...actions: Action[]) => Promise<boolean>
 }
 type Props = Controls & {
   room: Room
   who: Who
   version: Version
   onSelect: (n: number, pin?: Comment) => void
+}
+
+export function ReviewProgress({ room }: { room: Room }) {
+  // A new pin can land while a build is running. Keep the active agent in view.
+  const latest = [...room.activity].reverse().find((event) =>
+    ['Planner', 'Builder', 'Argus', 'Fixer'].includes(event.agent))
+  return (
+    <div className="review-progress" role="status">
+      <LoaderCircle size={16} aria-hidden="true" />
+      <strong>{latest?.agent ?? 'Agents'}</strong>
+      <span>{latest?.text ?? 'Working…'}</span>
+    </div>
+  )
 }
 
 function RequestBox({ busy, onAction }: Controls) {
@@ -26,7 +39,10 @@ function RequestBox({ busy, onAction }: Controls) {
         <textarea id="request" placeholder="Describe new hours or a reservation button…" rows={3}
           value={text} maxLength={600} disabled={busy} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit()
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              if (!e.repeat) e.currentTarget.form?.requestSubmit()
+            }
           }} />
         <button className="btn primary" disabled={!text.trim() || busy}>Send request <ArrowUp size={15} /></button>
       </div>
@@ -34,28 +50,24 @@ function RequestBox({ busy, onAction }: Controls) {
   )
 }
 
-const hours = /^([01]\d|2[0-3]):[0-5]\d\s*[-–—]\s*([01]\d|2[0-3]):[0-5]\d$/
+function validHours(value: string) {
+  const range = value.trim().match(/^((?:[01]\d|2[0-3]):[0-5]\d)\s*[-–—]\s*((?:[01]\d|2[0-3]):[0-5]\d)$/)
+  return range && range[1] < range[2]
+}
 
 function ProposedPlan({ plan, busy, onAction }: Controls & { plan: Plan }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [saving, setSaving] = useState(false)
   const editable = plan.tasks.filter((task) => task.expectation.kind === 'text_in_section')
   const edits = editable.filter((task) => drafts[task.id] !== undefined && drafts[task.id] !== task.expectation.value)
-  const invalid = edits.some((task) => !hours.test(drafts[task.id].trim()))
+  const invalid = edits.some((task) => !validHours(drafts[task.id]))
 
   async function submit(build: boolean) {
-    if (busy || saving || invalid) return
-    setSaving(true)
-    try {
-      for (const { id } of edits) {
-        const value = drafts[id].trim().replace(/\s*[-–—]\s*/, '–')
-        if (!await onAction({ type: 'edit_plan', taskId: id, value })) return
-      }
-      setDrafts({})
-      if (build) await onAction({ type: 'approve_plan' })
-    } finally {
-      setSaving(false)
-    }
+    if (busy || invalid) return
+    const actions: Action[] = edits.map(({ id }) => ({
+      type: 'edit_plan', taskId: id, value: drafts[id].trim().replace(/\s*[-–—]\s*/, '–'),
+    }))
+    if (build) actions.push({ type: 'approve_plan' })
+    if (actions.length && await onAction(...actions)) setDrafts({})
   }
 
   return (
@@ -68,7 +80,8 @@ function ProposedPlan({ plan, busy, onAction }: Controls & { plan: Plan }) {
               {task.text}
               {task.expectation.kind === 'text_in_section' && (
                 <input aria-label={`${task.expectation.row} hours`} placeholder="HH:MM–HH:MM"
-                  value={drafts[task.id] ?? task.expectation.value ?? ''} disabled={busy || saving}
+                  value={drafts[task.id] ?? task.expectation.value ?? ''} disabled={busy}
+                  aria-invalid={drafts[task.id] !== undefined && !validHours(drafts[task.id])}
                   onChange={(e) => setDrafts({ ...drafts, [task.id]: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') { e.preventDefault(); submit(false) }
@@ -78,40 +91,46 @@ function ProposedPlan({ plan, busy, onAction }: Controls & { plan: Plan }) {
           </li>
         ))}
       </ul>
-      {invalid && <p className="warning" role="alert">Use 24-hour times in HH:MM–HH:MM format.</p>}
+      {invalid && <p className="warning" role="alert">Use HH:MM–HH:MM, with opening before closing on the same day.</p>}
       <div className="plan-actions">
-        {edits.length > 0 && <button className="btn" type="button" disabled={busy || saving || invalid}
+        {edits.length > 0 && <button className="btn" type="button" disabled={busy || invalid}
           onClick={() => submit(false)}>Save hours</button>}
-        <button className="btn primary" disabled={busy || saving || invalid}><Check size={16} />Approve &amp; build</button>
+        <button className="btn primary" disabled={busy || invalid}><Check size={16} />Approve &amp; build</button>
       </div>
     </form>
   )
 }
 
-function LeadPlan({ room, busy, onAction }: Controls & { room: Room }) {
+function PlanReview({ room, who, busy, onAction }: Props) {
   const { plan, lastFailure } = room
+  const lead = who === 'lead'
+  if (room.building && plan?.status !== 'approved') return null
+  if (!lead && (!plan || plan.status === 'built')) return null
+  const editable = lead && plan?.status === 'proposed'
   return (
-    <section>
+    <section className="plan">
       <h2><ClipboardList size={18} /> Plan {plan && <small>{plan.status}</small>}</h2>
-      {!plan && <p className="hint">{room.building ? 'Planner is reviewing the request…' :
-        room.brief ? 'No proposed tasks.' : 'The proposed tasks will appear here.'}</p>}
-      {plan?.status === 'proposed' && (
-        <ProposedPlan key={room.brief?.at + '/' + plan.forComment} plan={plan} busy={busy} onAction={onAction} />
+      {!plan && <p className="hint">{room.brief ? 'No proposed tasks.' : 'The proposed tasks will appear here.'}</p>}
+      {editable && (
+        <ProposedPlan key={plan.at ?? room.brief?.at} plan={plan} busy={busy} onAction={onAction} />
       )}
-      {plan && plan.status !== 'proposed' && (
+      {plan && !editable && (
         <ul className="plan-tasks">{plan.tasks.map((task) => (
           <li key={task.id}><span className="code">{task.id}</span> {task.text}</li>
         ))}</ul>
       )}
+      {!lead && plan?.status === 'proposed' && <p className="hint">Waiting for {room.leadName} to approve the plan.</p>}
       {plan?.status === 'failed' && <>
-        <div className="warning">
+        <div className="warning" role="status">
+          <strong>Build blocked. v{room.current} is unchanged.</strong>
           {lastFailure?.checks.length ? lastFailure.checks.map((check) => (
             <p key={check.id}>{check.id} · {check.message}</p>
-          )) : room.activity.at(-1)?.text}
+          )) : <p>See Activity for details.</p>}
+          {!lead && <p>{room.leadName} can retry, or you can send a revised request.</p>}
         </div>
-        <button className="btn" disabled={busy} onClick={() => onAction({ type: 'retry' })}>
+        {lead && <button className="btn" disabled={busy} onClick={() => onAction({ type: 'retry' })}>
           <RotateCw size={15} /> Retry
-        </button>
+        </button>}
       </>}
     </section>
   )
@@ -119,40 +138,54 @@ function LeadPlan({ room, busy, onAction }: Controls & { room: Room }) {
 
 function Checks({ room, version, onSelect }: Pick<Props, 'room' | 'version' | 'onSelect'>) {
   const approval = room.approvals.find((a) => a.version === version.n)
+  const latest = version.n === room.current
+  const results = Object.values(version.checks)
+  const passed = results.filter((result) => result === 'pass').length
+  // An older preview should never show later checks as if they were still pending.
+  const checks = latest ? room.checks : room.checks.filter((c) => c.from === 'system' || c.id in version.checks)
   return (
     <section className="ledger">
-      <h2><ListChecks size={18} /> Checks <small>v{version.n}</small></h2>
-      {version.n !== room.current && <button className="jump" onClick={() => onSelect(room.current)}>
+      <h2><ListChecks size={18} /> Checks
+        <small className={passed && passed === results.length ? 'complete' : ''}>
+          v{version.n}{results.length > 0 && ` · ${passed}/${results.length} passed`}
+        </small>
+      </h2>
+      {!latest && <button className="jump" onClick={() => onSelect(room.current)}>
         Review latest version · v{room.current}
       </button>}
       <ul>
-        {room.checks.map((check) => {
-          const status = version.checks[check.id] ?? 'pending'
+        {checks.map((check) => {
+          const status = check.id in version.checks ? version.checks[check.id]
+            : check.supersededBy ? 'replaced' : 'pending'
           return (
-            <li key={check.id} className={check.supersededBy ? 'superseded' : ''}>
+            <li key={check.id} className={status === 'replaced' ? 'superseded' : ''}>
               <span className={'mark ' + status} aria-label={status}>
-                {status === 'pass' ? '✓' : status === 'fail' ? '✗' : '·'}
+                {status === 'pass' ? '✓' : status === 'fail' ? '✗' : status === 'replaced' ? '–' : '·'}
               </span>
               <span>{checkLabel(check)}
-                {check.supersededBy && <small>replaced by {check.supersededBy}</small>}
+                {status === 'replaced' && <small>replaced by {check.supersededBy}</small>}
               </span>
               <span className="code">{check.id}</span>
             </li>
           )
         })}
       </ul>
-      {approval && <p className="signed"><CircleCheck size={16} /> Approved by {approval.by} · v{version.n}</p>}
+      {approval && <p className="signed" role="status"><CircleCheck size={16} /> Approved by {approval.by} · v{version.n}</p>}
+      {version.source === 'offline template' && room.model !== 'offline template' &&
+        <p className="hint">v{version.n} used the offline template. See Activity for details.</p>}
       {version.parent !== null && <p className="hint">Approval records a decision. It never publishes the site.</p>}
     </section>
   )
 }
 
 function Pins({ room, who, onSelect, busy, onAction }: Props) {
+  const priority = { open: 0, dispatched: 1, resolved: 2 }
+  const pins = [...room.comments].reverse().sort((a, b) => priority[a.status] - priority[b.status])
   return (
     <section className="feedback">
       <h2><MapPin size={17} /> Pins <small>{room.comments.length}</small></h2>
       {!room.comments.length && <p className="hint">Use <strong>Add pin</strong> to leave feedback on the preview.</p>}
-      {[...room.comments].reverse().map((pin) => (
+      {pins.map((pin) => (
         <article className="feedback-item" key={pin.id}>
           <button className="locate" onClick={() => onSelect(pin.version, { ...pin })}>
             <span className="pin-meta">
@@ -175,21 +208,23 @@ function Pins({ room, who, onSelect, busy, onAction }: Props) {
 export function ReviewPanel(props: Props) {
   const { room, who, onAction, busy } = props
   const blocked = busy || room.building
-  const open = room.comments.some((pin) => pin.status === 'open')
+  const open = room.comments.some((pin) => pin.status !== 'resolved')
   // An entirely out-of-scope request returns a null plan and the reason in the feed.
   const planner = !room.plan && [...room.activity].reverse().find((e) => e.agent === 'Planner')
   const warning = room.plan?.outOfScope ? `Needs a human: ${room.plan.outOfScope}`
-    : planner && planner.text.startsWith('Needs a human:') ? planner.text : null
+    : planner && planner.text.startsWith('Needs a human:') ? planner.text
+    : !room.plan && room.activity.at(-1)?.text.startsWith('Planner error:')
+      ? 'The planner couldn’t prepare a plan. Send the request again or check Activity.' : null
   return (
-    <aside className="review-panel" aria-label="Review">
+    <aside className="review-panel" aria-label="Review" data-built={room.current > 0}>
+      {!room.building && warning && <p className="warning" role="status">{warning}</p>}
+      {open && <Pins {...props} busy={blocked} />}
       {who === 'client' && <RequestBox busy={blocked} onAction={onAction} />}
       {(who === 'lead' || room.brief) && <section className="brief">
         <h2><MessageSquare size={16} /> Client brief {room.brief && <small>{room.brief.by}</small>}</h2>
         {room.brief ? <p>{room.brief.text}</p> : <p className="hint">Waiting for the client to request a change.</p>}
       </section>}
-      {warning && <p className="warning" role="status">{warning}</p>}
-      {open && <Pins {...props} busy={blocked} />}
-      {who === 'lead' && <LeadPlan room={room} busy={blocked} onAction={onAction} />}
+      <PlanReview {...props} busy={blocked} />
       <Checks {...props} />
       {!open && <Pins {...props} busy={blocked} />}
     </aside>

@@ -1,5 +1,5 @@
-// Hard spending cap, copied from Onceshot (src/core/budget.ts) by its author.
-// Every model call reserves its worst-case cost first; crossing a cap refuses the call.
+// Preflight spending guard, adapted from Onceshot (src/core/budget.ts) by its author.
+// The provider reports actual cost after generation, including variable reasoning costs.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -7,8 +7,9 @@ export class BudgetExceeded extends Error {}
 
 export class Budget {
   constructor(dir, perRunUsd = 2, perDayUsd = 10) {
-    this.perRunUsd = perRunUsd;
-    this.perDayUsd = perDayUsd;
+    // Fail closed on a malformed cap instead of silently disabling the limit via NaN.
+    this.perRunUsd = Number.isFinite(perRunUsd) && perRunUsd > 0 ? perRunUsd : 0;
+    this.perDayUsd = Number.isFinite(perDayUsd) && perDayUsd > 0 ? perDayUsd : 0;
     this.ledger = join(dir, 'spend.jsonl');
     this.spentThisRun = 0;
   }
@@ -21,7 +22,10 @@ export class Budget {
     return readFileSync(this.ledger, 'utf8').split('\n').filter(Boolean)
       .map((l) => JSON.parse(l))
       .filter((e) => e.day === today)
-      .reduce((a, e) => a + e.usd, 0);
+      .reduce((a, e) => {
+        if (!Number.isFinite(e.usd) || e.usd < 0) throw new BudgetExceeded('Invalid spending record');
+        return a + e.usd;
+      }, 0);
   }
 
   reserve(usd, what) {

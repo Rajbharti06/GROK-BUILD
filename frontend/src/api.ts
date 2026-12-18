@@ -26,7 +26,7 @@ export interface Activity {
   text: string; tone: 'info' | 'ok' | 'bad'; source?: string
 }
 export interface Plan {
-  status: 'proposed' | 'approved' | 'built' | 'failed'; tasks: Task[]; source: string
+  status: 'proposed' | 'approved' | 'built' | 'failed'; tasks: Task[]; source: string; at?: string
   outOfScope?: string | null; forComment?: string | null; reviewer?: string; approvedBy?: string; checkIds?: string[]; version?: number
 }
 export interface Room {
@@ -59,13 +59,14 @@ export class RoomError extends Error {
   constructor(message: string, public status: number, public room: Room | null) { super(message) }
 }
 
-/** Every write. seenVersion lets the server refuse a stale approval with 409. */
+/** The server rejects stale versions and plans, even when two leads edit the same version. */
 export async function act(room: Room | null, who: Who, action: Action): Promise<Room> {
   const by = who === 'client' ? room?.clientName : room?.leadName
+  const seenPlan = ['edit_plan', 'approve_plan', 'retry'].includes(action.type) ? room?.plan?.at : undefined
   const res = await fetch(`${BASE}/room/${ROOM}/actions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...action, by, seenVersion: room?.current ?? 0 }),
+    body: JSON.stringify({ ...action, by, seenVersion: room?.current ?? 0, seenPlan }),
   })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw new RoomError(json.error || res.statusText, res.status, json.room ?? null)
@@ -93,7 +94,11 @@ export function checkLabel(c: Check): string {
     return `${c.expect.row} hours · ${c.change.from} → ${c.change.to}`
   }
   if (c.kind === 'text_in_section') return `${c.expect.row} hours · ${c.expect.value}`
-  if (c.kind === 'link_target_exists') return `“${c.expect.label}” goes to the booking section`
+  if (c.kind === 'link_target_exists') {
+    const target = c.expect.href?.replace(/^#/, '')
+    if (!target) return c.label
+    return `“${c.expect.label}” goes to the ${target === 'hours' ? 'opening hours' : target} section`
+  }
   if (c.kind === 'unchanged') return 'Menu and weekday hours unchanged'
   if (c.kind === 'safe_markup') return 'No hidden code or outside links'
   return c.label

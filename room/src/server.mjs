@@ -1,7 +1,7 @@
 // Dispatch room server: node:http only, no dependencies.
 // Run from the repo root:  node room/src/server.mjs   →  http://localhost:8787
 import { createServer } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -24,23 +24,37 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.map': 'application/json' };
 
-const rooms = { cafe: new Room('cafe') };
+const rooms = { cafe: new Room('cafe', process.env.ROOM_DATA_DIR || undefined) };
 
 function send(res, status, body, headers = {}) {
   const isJson = typeof body !== 'string';
-  res.writeHead(status, { 'content-type': isJson ? 'application/json' : 'text/plain; charset=utf-8', ...headers });
+  res.writeHead(status, { 'cache-control': 'no-store', 'content-type': isJson ? 'application/json' : 'text/plain; charset=utf-8', ...headers });
   res.end(isJson ? JSON.stringify(body) : body);
 }
 
 async function readJson(req) {
-  let raw = '';
-  for await (const chunk of req) { raw += chunk; if (raw.length > 20000) throw new HttpError(413, 'Body too large'); }
-  try { return raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    throw new HttpError(415, 'Expected application/json');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 20000) throw new HttpError(413, 'Body too large');
+    chunks.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw new HttpError(400, 'Invalid JSON'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.type !== 'string') {
+    throw new HttpError(400, 'Expected a room action');
+  }
+  return body;
 }
 
 function serveFile(res, file, base = WEB, cache = 'no-store') {
   const full = normalize(join(base, file));
-  if (!full.startsWith(base + sep) || !existsSync(full)) return send(res, 404, 'Not found');
+  if (!full.startsWith(base + sep) || !statSync(full, { throwIfNoEntry: false })?.isFile()) return send(res, 404, 'Not found');
   res.writeHead(200, { 'content-type': TYPES[extname(full)] || 'application/octet-stream', 'cache-control': cache });
   res.end(readFileSync(full));
 }
@@ -49,11 +63,14 @@ function serveFile(res, file, base = WEB, cache = 'no-store') {
 const serveApp = (res) => (hasDist() ? serveFile(res, 'index.html', DIST) : serveFile(res, 'index.html'));
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('x-frame-options', 'SAMEORIGIN');
   const origin = req.headers.origin;
   const cors = origin && ALLOWED_ORIGINS.has(origin) ? { 'access-control-allow-origin': origin, vary: 'origin' } : {};
   if (req.method === 'OPTIONS') return send(res, 204, '', { ...cors, 'access-control-allow-methods': 'GET,POST', 'access-control-allow-headers': 'content-type' });
   try {
+    const url = URL.canParse(req.url, 'http://localhost') && new URL(req.url, 'http://localhost');
+    if (!url) return send(res, 400, 'Invalid URL');
     const p = url.pathname;
     if (p === '/' ) { res.writeHead(302, { location: '/room/cafe?as=lead' }); return res.end(); }
     if (p === '/health') return send(res, 200, { ok: true, model: isMock() ? 'offline template' : modelName() }, cors);
@@ -69,7 +86,7 @@ const server = createServer(async (req, res) => {
 
     const m = p.match(/^\/room\/([a-z0-9-]+)(\/.*)?$/);
     if (!m) return send(res, 404, 'Not found');
-    const room = rooms[m[1]];
+    const room = Object.hasOwn(rooms, m[1]) && rooms[m[1]];
     if (!room) return send(res, 404, { error: 'Unknown room' }, cors);
     const rest = m[2] || '';
 
@@ -98,6 +115,9 @@ const server = createServer(async (req, res) => {
       });
     }
     if (rest === '/actions' && req.method === 'POST') {
+      if (origin && !ALLOWED_ORIGINS.has(origin) && !['http://', 'https://'].some((scheme) => origin === scheme + req.headers.host)) {
+        return send(res, 403, { error: 'Open the room on this server before making changes.' });
+      }
       const action = await readJson(req);
       await room.act(action);
       return send(res, 200, room.snapshot(), cors);
@@ -105,16 +125,18 @@ const server = createServer(async (req, res) => {
     return send(res, 404, 'Not found');
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
-    if (status === 500) console.error(e);
+    if (status === 500) return send(res, 500, { error: 'Room unavailable. Check storage and retry.' }, cors);
     return send(res, status, { error: e.message, room: e.room ?? null }, cors);
   }
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Dispatch room on http://localhost:${PORT}  (${isMock() ? 'offline template, set XAI_API_KEY for Grok' : `Grok ${modelName()}`})`);
-  console.log(`  Client: http://localhost:${PORT}/room/cafe?as=client`);
-  console.log(`  Lead:   http://localhost:${PORT}/room/cafe?as=lead`);
+  const port = server.address().port;
+  process.send?.({ port });
+  console.log(`Dispatch room on http://localhost:${port}  (${isMock() ? 'offline template, set XAI_API_KEY for Grok' : `Grok ${modelName()}`})`);
+  console.log(`  Client: http://localhost:${port}/room/cafe?as=client`);
+  console.log(`  Lead:   http://localhost:${port}/room/cafe?as=lead`);
   console.log(`  UI:     ${hasDist() ? 'React build (frontend/dist)' : 'plain UI (room/web)'} · plain UI always at /plain`);
   if (HOST === '0.0.0.0') for (const nets of Object.values(networkInterfaces())) for (const n of nets || [])
-    if (n.family === 'IPv4' && !n.internal) console.log(`  LAN:    http://${n.address}:${PORT}/room/cafe?as=client`);
+    if (n.family === 'IPv4' && !n.internal) console.log(`  LAN:    http://${n.address}:${port}/room/cafe?as=client`);
 });

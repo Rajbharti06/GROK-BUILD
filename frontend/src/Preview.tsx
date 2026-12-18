@@ -245,6 +245,12 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
         const adjacent = comments.slice(0, index).filter(
           (other) => other.section === pin.section && other.row === pin.row,
         )
+        // Keep the first two pins in a phone table's margins, clear of the hours and day.
+        const margin = Math.floor(frame.clientWidth - rect.right)
+        const diameter = pin.row ? Math.max(24, Math.min(30, margin - 3)) : 30
+        const left = !pin.row ? frame.clientWidth - 42 - adjacent.length * 34
+          : adjacent.length === 1 ? rect.left - diameter - 2
+          : Math.min(rect.right + 2, frame.clientWidth - diameter) - adjacent.length * 34
         return (
           <button
             key={pin.id}
@@ -254,7 +260,9 @@ function Pins({ frame, room, version, onAction, busy, placing, cancel, focusPin 
             title={pin.text}
             style={{
               top: rect.top + (pin.row ? rect.height / 2 : 36),
-              left: `calc(min(${rect.right + 6}px, 100% - 42px) - ${adjacent.length * 34}px)`,
+              left: Math.max(0, left),
+              width: diameter,
+              height: diameter,
             }}
             onClick={() => setSelected(selected === pin.id ? undefined : pin.id)}
           >

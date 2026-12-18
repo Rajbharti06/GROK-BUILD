@@ -1,22 +1,48 @@
 // The check ledger's rules. Pure functions, no I/O, no model.
 // Result shape follows The-Orchestrator's quality gate: { passed, checks: [{ id, status, message }] }.
-import { EDITABLE, getSection, normTime, rowText, textOf } from './html.mjs';
+import { EDITABLE, getSection, normTime, rowText, setSection, textOf } from './html.mjs';
 
 const ALLOWED_TAGS = new Set(['h1', 'h2', 'h3', 'p', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'button', 'span', 'strong', 'em', 'br', 'div']);
 
-/** C0: always on. No scripts, handlers, javascript: or external URLs in the editable sections. */
-export function safeMarkup(html) {
-  for (const id of EDITABLE) {
-    const s = getSection(html, id) ?? '';
-    if (/<\s*script\b/i.test(s)) return `#${id} contains a <script>`;
-    if (/\son[a-z]+\s*=/i.test(s)) return `#${id} has an on* event handler`;
-    if (/javascript\s*:/i.test(s)) return `#${id} has a javascript: URL`;
-    const ext = s.match(/\b(?:href|src|action)\s*=\s*["']?\s*(?!#)([^"'\s>]+)/i);
-    if (ext) return `#${id} links outside the page (${ext[1].slice(0, 40)})`;
-    for (const t of s.matchAll(/<\s*([a-z0-9]+)/gi)) {
-      if (!ALLOWED_TAGS.has(t[1].toLowerCase())) return `#${id} uses a <${t[1]}> tag, which is not allowed`;
-    }
+// Compare the protected shell as well as the extracted fragments. A premature
+// </section> must never hide content from the fragment checks below.
+function shell(html) {
+  return EDITABLE.reduce((page, id) => setSection(page, id, ''), html);
+}
+
+export function safeMarkup(html, parentHtml) {
+  if ((html.match(/<section\b/gi) || []).length !== (html.match(/<\/section>/gi) || []).length) {
+    return 'Unexpected section boundary';
   }
+  for (const id of EDITABLE) {
+    const fragment = getSection(html, id);
+    if (!fragment?.trim()) return '#' + id + ' is missing or empty';
+    const stack = [];
+    // The Builder contract only allows bare tags and quoted local link targets.
+    // Reject malformed tags rather than letting the browser repair them.
+    for (const piece of fragment.split('<').slice(1)) {
+      const match = /^(\/?)([a-z][a-z0-9]*)([^>]*)>/i.exec(piece);
+      if (!match) return 'Malformed markup in #' + id;
+      const [, closing, name, raw] = match;
+      const tag = name.toLowerCase();
+      const attrs = raw.trim();
+      if (!ALLOWED_TAGS.has(tag)) return '#' + id + ' uses a forbidden <' + tag + '> tag';
+      if (closing) {
+        if (attrs || stack.pop() !== tag) return 'Mismatched tags in #' + id;
+      } else if (tag === 'br' && (!attrs || attrs === '/')) {
+        continue;
+      } else {
+        if (tag === 'a') {
+          if (stack.includes('a') || !/^href\s*=\s*(["'])#(?:booking|menu|hours)\1$/.test(attrs)) {
+            return 'Only local booking, menu or hours links are allowed in #' + id;
+          }
+        } else if (attrs) return 'Unexpected attributes on <' + tag + '> in #' + id;
+        stack.push(tag);
+      }
+    }
+    if (stack.length) return 'Unclosed markup in #' + id;
+  }
+  if (parentHtml && shell(html) !== shell(parentHtml)) return 'Content changed outside the editable sections';
   return null;
 }
 
@@ -26,27 +52,29 @@ export function runCheck(check, html, parentHtml) {
   const e = check.expect || {};
   switch (check.kind) {
     case 'safe_markup': {
-      const why = safeMarkup(html);
+      const why = safeMarkup(html, parentHtml);
       return why ? fail(why) : pass('No scripts, handlers or outside links');
     }
     case 'text_in_section': {
       const sec = getSection(html, check.section);
       if (sec == null) return fail(`#${check.section} is missing`);
       const row = rowText(sec, e.row);
-      if (row == null) return fail(`No ${e.row} row in #${check.section}`);
+      if (row == null) return fail(`Expected exactly one ${e.row} row in #${check.section}`);
       if (e.forbid && row.toLowerCase().includes(String(e.forbid).toLowerCase())) {
         return fail(`${e.row} still says "${row}"`);
       }
-      if (!normTime(row).includes(normTime(e.value))) return fail(`${e.row} says "${row}", expected ${e.value}`);
+      if (normTime(row) !== normTime(e.value)) return fail(`${e.row} says "${row}", expected ${e.value}`);
       return pass(`${e.row} shows ${e.value}`);
     }
     case 'link_target_exists': {
       const sec = getSection(html, check.section) ?? '';
       const target = String(e.href || '').replace(/^#/, '');
       const links = [...sec.matchAll(/<a\b[^>]*href\s*=\s*["']#([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
-      const link = links.find((l) => l[1] === target && (!e.label || textOf(l[2]).toLowerCase().includes(String(e.label).toLowerCase())));
-      if (!link) return fail(`No "${e.label || 'link'}" link to #${target} in #${check.section}`);
-      if (!new RegExp(`\\bid=["']${target}["']`).test(html)) return fail(`#${target} does not exist on the page`);
+      const matching = links.filter((l) => l[1] === target);
+      if (matching.length > 1) return fail(`More than one link to #${target} in #${check.section}`);
+      const [link] = matching;
+      if (!link || (e.label && textOf(link[2]).toLowerCase() !== String(e.label).trim().toLowerCase())) return fail(`No "${e.label || 'link'}" link to #${target} in #${check.section}`);
+      if (!['booking', 'menu', 'hours'].includes(target) || !getSection(html, target)) return fail(`#${target} does not exist on the page`);
       return pass(`"${textOf(link[2])}" → #${target}`);
     }
     case 'element_exists': {
@@ -63,7 +91,7 @@ export function runCheck(check, html, parentHtml) {
       for (const day of e.rows || ['Monday']) {
         const now = rowText(getSection(html, 'hours'), day);
         const before = rowText(getSection(parentHtml, 'hours'), day);
-        if (normTime(now) !== normTime(before)) return fail(`${day} changed from "${before}" to "${now}"`);
+        if (now == null || before == null || normTime(now) !== normTime(before)) return fail(`${day} changed from "${before}" to "${now}"`);
       }
       return pass('Menu and weekday hours unchanged');
     }

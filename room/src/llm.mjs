@@ -1,62 +1,89 @@
-// Grok via xAI's OpenAI-compatible API.
-// callOpenAICompat adapted from The-Orchestrator (lib/llmRouter.js, MIT) with an `xai` provider added.
-import { INJECTION_RULE } from './untrusted.mjs';
+// Grok via the OpenAI-compatible API, adapted from The-Orchestrator (lib/llmRouter.js, MIT).
+import { BudgetExceeded } from './budget.mjs';
 import { redact } from './redact.mjs';
+import { INJECTION_RULE } from './untrusted.mjs';
 
-export const isMock = () => process.env.MOCK === 'true' || !process.env.XAI_API_KEY;
-export const modelName = () => process.env.GROK_MODEL || 'grok-4.7';
+export const isMock = () => process.env.MOCK === 'true' || !process.env.XAI_API_KEY?.trim();
+export const modelName = () => process.env.GROK_MODEL?.trim() || 'grok-4.7';
 
-async function callOpenAICompat(apiKey, baseUrl, model, messages, maxTokens, timeoutMs) {
+// Only locally authored diagnostics can enter the timeline. Fetch, JSON and filesystem
+// errors can contain URLs, credentials, snippets of a reply or other private data.
+export class AgentError extends Error {}
+export function fallbackReason(error) {
+  return error instanceof AgentError || error instanceof BudgetExceeded
+    ? error.message : 'Agent request failed';
+}
+
+async function callOpenAICompat(apiKey, baseUrl, model, messages, maxTokens) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timeout = Number(process.env.GROK_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeout > 0 && timeout <= 120000 ? timeout : 45000);
   try {
-    const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const resp = await fetch(baseUrl.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.2 }),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey },
+      body: JSON.stringify({
+        model, messages, max_completion_tokens: maxTokens, temperature: 0.2,
+        response_format: { type: 'json_object' },
+        // Grok 4.7 defaults to high effort. These short transformations need a quick response.
+        ...(/^grok-4\.[3567](?:-|$)/.test(model) ? { reasoning_effort: 'low' } : {}),
+      }),
       signal: ctrl.signal,
+      redirect: 'error',
     });
-    if (!resp.ok) throw new Error(`xai ${resp.status}: ${redact((await resp.text()).slice(0, 300))}`);
+    if (!resp.ok) {
+      await resp.body?.cancel();
+      throw new AgentError('Grok HTTP ' + resp.status);
+    }
     const data = await resp.json();
-    return { text: data.choices?.[0]?.message?.content || '', usage: data.usage || {} };
+    return { text: data?.choices?.[0]?.message?.content, usage: data?.usage };
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    if (ctrl.signal.aborted) throw new AgentError('Grok request timed out');
+    throw new AgentError(error instanceof SyntaxError ? 'Invalid Grok response' : 'Grok connection failed');
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Pull the first JSON object out of a reply (handles ```json fences), as the Orchestrator planner does. */
+/** Accept an object or a single fenced object, never echo a malformed model reply. */
 export function parseJSON(raw) {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fenced ? fenced[1] : raw;
-  const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('no JSON object in model reply');
-  return JSON.parse(body.slice(start, end + 1));
+  if (typeof raw === 'string') {
+    const body = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+    try {
+      const obj = JSON.parse(body);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
+    } catch { /* Do not surface the parser's excerpt. */ }
+  }
+  throw new AgentError('Grok returned invalid JSON');
 }
 
-/**
- * Ask Grok for a JSON object. Throws on any failure so callers can fall back to the offline template.
- * @param {string} system
- * @param {string} user
- * @param {{ budget?: import('./budget.mjs').Budget, what?: string, maxTokens?: number }} opts
- */
+const ESTIMATE_USD = 0.05;
+function cost(usage) {
+  if (Number.isFinite(usage?.cost_usd) && usage.cost_usd > 0) return usage.cost_usd;
+  if (Number.isFinite(usage?.cost_in_usd_ticks) && usage.cost_in_usd_ticks > 0) return usage.cost_in_usd_ticks / 1e10;
+  // Conservative estimate if the provider only reports tokens, or omits usage.
+  const input = usage?.prompt_tokens, output = usage?.completion_tokens;
+  const reasoning = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+  if (![input, output, reasoning].every((n) => Number.isSafeInteger(n) && n >= 0)) return ESTIMATE_USD;
+  return (input * 3 + (output + reasoning) * 15) / 1e6 || ESTIMATE_USD;
+}
+
+/** Record usage before parsing. A malformed answer can still be billable. */
 export async function askJSON(system, user, opts = {}) {
-  if (isMock()) throw new Error('offline mode');
+  if (isMock()) throw new AgentError('offline mode');
   const what = opts.what || 'grok call';
-  opts.budget?.reserve(0.05, what);
+  opts.budget?.reserve(ESTIMATE_USD, what);
   const { text, usage } = await callOpenAICompat(
-    process.env.XAI_API_KEY,
-    process.env.XAI_BASE_URL || 'https://api.x.ai/v1',
+    process.env.XAI_API_KEY.trim(),
+    process.env.XAI_BASE_URL?.trim() || 'https://api.grok.com/v1',
     modelName(),
     [
-      { role: 'system', content: `${system}\n\n${INJECTION_RULE}` },
-      { role: 'user', content: user },
+      { role: 'system', content: system + '\n\n' + INJECTION_RULE },
+      { role: 'user', content: redact(user) },
     ],
     opts.maxTokens || 1500,
-    Number(process.env.GROK_TIMEOUT_MS || 45000),
   );
-  // Rough cost: $3 / M input, $15 / M output tokens (upper bound for budgeting only).
-  const usd = ((usage.prompt_tokens || 0) * 3 + (usage.completion_tokens || 0) * 15) / 1e6;
-  opts.budget?.record(usd, what, 'xai');
+  opts.budget?.record(cost(usage), what, 'xai');
   return parseJSON(text);
 }

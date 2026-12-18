@@ -7,7 +7,7 @@ import { act, RoomError, whoFromUrl, type Action, type Comment, type Room } from
 import { useRoom } from './useRoom'
 import { Activity, Agents, Board } from './Board'
 import { Preview } from './Preview'
-import { ReviewPanel } from './ReviewPanel'
+import { ReviewPanel, ReviewProgress } from './ReviewPanel'
 import { Modal } from './ui'
 import './styles.css'
 
@@ -42,6 +42,7 @@ function Workspace({ room, online, setRoom }: {
   const [drawer, setDrawer] = useState(false)
   const [reset, setReset] = useState(false)
   const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
   const [error, setError] = useState('')
   const [selection, setSelection] = useState<{ current: number; n: number; pin?: Comment }>()
   const content = useRef<HTMLDivElement>(null)
@@ -49,7 +50,16 @@ function Workspace({ room, online, setRoom }: {
   const version = room.versions.find((v) => v.n === (selected?.n ?? room.current))!
   const approval = room.approvals.find((a) => a.version === version.n)
   const results = Object.values(version.checks)
-  const passed = results.length > 0 && results.every((value) => value === 'pass')
+  const active = room.checks.filter((c) => !c.supersededBy)
+  const passed = active.length > 0 && active.every((c) =>
+    c.lastRun === version.n && c.status === 'pass' && version.checks[c.id] === 'pass'
+  ) && results.every((value) => value === 'pass')
+  const approvalBlocked = version.n !== room.current ? 'Review the latest version to approve.'
+    : room.building ? 'Wait for the agents to finish.'
+    : room.lastFailure || room.plan?.status === 'failed' ? 'The latest build failed. The lead can retry it.'
+    : room.plan && (room.plan.status !== 'built' || room.plan.version !== version.n)
+      ? 'The new plan must be built and checked first.'
+    : !passed ? 'All checks must pass before sign-off.' : ''
   const busy = pending || !online
   const name = who === 'client' ? room.clientName : room.leadName
 
@@ -73,18 +83,24 @@ function Workspace({ room, online, setRoom }: {
     content.current?.scrollTo(0, 0)
   }
 
-  async function send(action: Action) {
-    if (busy) return false
+  async function send(...actions: Action[]) {
+    if (inFlight.current || busy) return false
+    inFlight.current = true
     setError('')
     setPending(true)
     try {
-      const result = await act(room, who, action)
-      // A fast build can finish over SSE before the earlier POST response arrives.
-      setRoom((latest) => latest && latest !== room && (
-        latest.versions[0].at !== room.versions[0].at ||
-        latest.current > result.current ||
-        (latest.current === result.current && latest.activity.length > result.activity.length)
-      ) ? latest : result)
+      // Keep the lock across edits and approval, using the plan we just saved for each step.
+      let seen = room
+      for (const action of actions) {
+        const result = await act(seen, who, action)
+        seen = result
+        // A fast build can finish over SSE before the earlier POST response arrives.
+        setRoom((latest) => latest && latest !== room && (
+          latest.versions[0].at !== room.versions[0].at ||
+          latest.current > result.current ||
+          (latest.current === result.current && latest.activity.length > result.activity.length)
+        ) ? latest : result)
+      }
       return true
     } catch (e) {
       if (e instanceof RoomError) {
@@ -98,6 +114,7 @@ function Workspace({ room, online, setRoom }: {
       setError(e instanceof Error ? e.message : 'Could not reach the room. Try again.')
       return false
     } finally {
+      inFlight.current = false
       setPending(false)
     }
   }
@@ -150,9 +167,9 @@ function Workspace({ room, online, setRoom }: {
           </div>
           {who === 'client' && tab === 'Preview' && version.parent !== null && (
             <button className={`btn approve ${approval ? 'success' : 'primary'}`}
-              disabled={busy || room.building || !passed || !!approval || version.n !== room.current}
+              disabled={busy || !!approval || !!approvalBlocked}
               onClick={() => send({ type: 'approve_version', version: version.n })}
-              title={version.n === room.current ? 'Approval records your decision without publishing.' : 'Review the latest version to approve.'}>
+              title={approval ? `Approved by ${approval.by}` : approvalBlocked || 'Approval records your decision without publishing.'}>
               <Check size={16} />{approval ? 'Approved' : 'Approve'} v{version.n}
             </button>
           )}
@@ -161,6 +178,7 @@ function Workspace({ room, online, setRoom }: {
           <CircleAlert size={18} />{error}
           <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button>
         </div>}
+        {tab === 'Preview' && room.building && online && <ReviewProgress room={room} />}
         {tab === 'Project board' && <Board room={room} onSelect={select} />}
         {tab === 'Activity' && <Activity room={room} />}
         {tab === 'Preview' && (

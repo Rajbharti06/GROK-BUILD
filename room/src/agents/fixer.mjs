@@ -1,24 +1,39 @@
-// Fixer: one targeted repair of only the failed checks ("fix only what's broken",
-// from The-Orchestrator's fixAgent.js). If Grok can't fix it, the deterministic template tries.
-import { askJSON } from '../llm.mjs';
-import { getSection } from '../html.mjs';
+// Fixer: one targeted repair. Argus independently checks the resulting candidate.
+import { askJSON, fallbackReason } from '../llm.mjs';
+import { EDITABLE, getSection } from '../html.mjs';
+import { wrapUntrusted } from '../untrusted.mjs';
 import { BUILDER_RULES, applySections, templateBuild } from './builder.mjs';
 
-const SYSTEM = `You are the Fixer agent in Dispatch. A reviewer found failing checks in a café page. Fix ONLY those failures and change nothing else.\n${BUILDER_RULES}`;
+const SYSTEM = 'You are the Fixer in Dispatch. Fix only failed checks in the specified sections. Use the parent as a reference to restore protected content. Keep passing checks intact.\n' + BUILDER_RULES;
 
 export async function fix({ html, parentHtml, failed, ledger, budget }) {
+  const parent = parentHtml || html;
+  const active = ledger.filter((c) => !c.supersededBy);
+  const broken = active.filter((c) => failed.some((f) => f.id === c.id));
+  const allowed = EDITABLE.filter((id) => broken.some((c) => {
+    // The global safety and unchanged checks span more than their ledger section.
+    if (c.kind === 'safe_markup') {
+      const problem = failed.find((f) => f.id === c.id)?.message.match(/#(hours|hero)\b/);
+      return problem ? id === problem[1] : getSection(html, id) !== getSection(parent, id);
+    }
+    return c.kind === 'unchanged' ? id === 'hours' : id === c.section;
+  }));
   const user = [
-    'Failing checks (fix these only):', failed.map((f) => `${f.id}: ${f.message}`).join('\n'), '',
-    'Check definitions:', JSON.stringify(ledger.filter((c) => failed.some((f) => f.id === c.id)).map((c) => ({ id: c.id, kind: c.kind, section: c.section, expect: c.expect }))), '',
-    'Current #hero inner html:', getSection(html, 'hero'), '',
-    'Current #hours inner html:', getSection(html, 'hours'),
+    'Repair only these sections: ' + allowed.join(', '),
+    wrapUntrusted('review failures', JSON.stringify(failed)),
+    'Required checks:', JSON.stringify(active.filter((c) => c.locked || allowed.includes(c.section))
+      .map(({ id, kind, section, expect }) => ({ id, kind, section, expect }))),
+    ...allowed.flatMap((id) => [
+      wrapUntrusted('parent ' + id, getSection(parent, id)),
+      wrapUntrusted('current ' + id, getSection(html, id)),
+    ]),
   ].join('\n');
   try {
     const out = await askJSON(SYSTEM, user, { budget, what: 'Fixer', maxTokens: 2500 });
-    return { html: applySections(html, out.sections), source: 'grok' };
-  } catch (e) {
-    // Start again from the last good page and apply every active check deterministically.
-    const active = ledger.filter((c) => !c.supersededBy);
-    return { html: templateBuild(parentHtml || html, active), source: 'offline template', error: e.message };
+    const candidate = applySections(html, out.sections, allowed, broken.some((c) => c.kind === 'element_exists'));
+    return { html: candidate, source: 'grok' };
+  } catch (error) {
+    // Rebuild from the last good page. Never carry invalid markup into a fallback.
+    return { html: templateBuild(parent, active), source: 'offline template', error: fallbackReason(error) };
   }
 }
