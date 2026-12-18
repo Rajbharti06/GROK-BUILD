@@ -24,7 +24,7 @@ function App() {
   const { room, setRoom, online } = useRoom()
   if (!room) return (
     <main className="connecting" role="status">
-      <img src={icon} width="38" alt="Dispatch" />
+      <img src={icon} width="38" alt="Beespatch" />
       <h1>{DEMO ? 'Opening your demo…' : 'Connecting to the room…'}</h1>
       {DEMO ? <button className="btn" onClick={() => location.reload()}>Reload demo</button>
         : <p>Check that the room server is running. We’ll reconnect automatically.</p>}
@@ -84,7 +84,7 @@ function Workspace({ room, online, setRoom }: {
   const name = who === 'client' ? room.clientName : room.leadName
 
   useEffect(() => {
-    document.title = `${room.venue} · ${who === 'client' ? 'Client' : 'Lead'} · Dispatch`
+    document.title = `${room.venue} · ${who === 'client' ? 'Client' : 'Lead'} · Beespatch`
     function close(e: KeyboardEvent) {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setDrawer(false)
     }
@@ -166,7 +166,7 @@ function Workspace({ room, online, setRoom }: {
 
   const nav = (
     <aside className="rail" aria-label="Workspace">
-      <div className="brand"><Bee member="Guide" size={48} /> Dispatch
+      <div className="brand"><Bee member="Guide" size={48} /> Beespatch
         <button className="icon-button" aria-label="Close sidebar" onClick={() => setDrawer(false)}><X /></button>
       </div>
       <div className="rail-scroll">

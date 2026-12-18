@@ -17,4 +17,4 @@ To explore the pages, download or clone the full repository and open any of the 
 | [v5](v5.html) | Used the Grok illustration of the café exterior as the banner. |
 | [v6](v6.html) | Restored the original interior photo from v1, keeping the button text from v3. |
 
-These are static copies of the fictional café website. To try the review workflow with two browser tabs, [start Dispatch](../../README.md#run-it-locally).
+These are static copies of the fictional café website. To try the review workflow with two browser tabs, [start Beespatch](../../README.md#run-it-locally).

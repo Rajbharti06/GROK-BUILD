@@ -6,7 +6,7 @@ import { EDITABLE, getSection } from '../html.mjs';
 import { wrapUntrusted } from '../untrusted.mjs';
 import { BUILDER_RULES, applySections, renderTheme, templateBuild } from './builder.mjs';
 
-const SYSTEM = 'You are the Fixer in Dispatch. Fix only failed checks in the specified sections. Use the parent as a reference to restore protected content. Keep passing checks intact.\n' + BUILDER_RULES;
+const SYSTEM = 'You are the Fixer in Beespatch. Fix only failed checks in the specified sections. Use the parent as a reference to restore protected content. Keep passing checks intact.\n' + BUILDER_RULES;
 
 export async function fix({ html, parentHtml, failed, ledger, budget }) {
   const parent = parentHtml || html;

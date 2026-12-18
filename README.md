@@ -1,4 +1,4 @@
-# Dispatch · Meet the hive
+# Beespatch · Meet the hive
 
 <p>
   <img src="frontend/public/images/bees/wave-bee-animated.webp" width="82" alt="Pip waving">
@@ -18,7 +18,7 @@ Extract the ZIP and open **Dispatch-Hive.html** in Chrome or Edge. Click the bee
 
 The download runs locally with the same browser rules as the online demo. It keeps its own history and uses no live AI or API key. To rebuild the download after installing the frontend dependencies, run `pnpm -C frontend build:portable` and open `frontend/.qa/Dispatch-Hive.html`. Run `pnpm -C frontend test:pages --portable` to test that file in Chrome.
 
-![Dispatch with the animated bee crew](docs/images/dispatch-hive.png)
+![Beespatch with the animated bee crew](docs/images/dispatch-hive.png)
 
 ## Take the tour
 
@@ -26,9 +26,11 @@ Choose **Send example** and follow the five steps. Switch between client and lea
 
 The GitHub Pages demo runs the project workflow and checks in your browser. It uses local rules and a saved Grok illustration. For live agent calls, see [Run it locally](#run-it-locally) and [Grok Build evidence](docs/grok-build.md).
 
-[![Dispatch checks](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml/badge.svg)](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml) · [How we used Grok Build](docs/grok-build.md)
+[![Beespatch checks](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml/badge.svg)](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml) · [How we used Grok Build](docs/grok-build.md)
 
-**Dispatch turns approved client feedback into checks that run on every revision.**
+**Beespatch turns approved client feedback into checks that run on every revision.**
+
+Beespatch was called Dispatch while we built it. The recorded videos, screenshots and offline download still show that name.
 
 Café Flora’s owner pins a later closing time on the Sunday row. The lead sends it to the agents. Both can see what changed, verify that the booking button still works and sign off in the browser.
 
@@ -68,13 +70,13 @@ Open the [client view](http://127.0.0.1:8787/room/cafe?as=client) and [lead view
 
 If the Planner needs more detail or cannot support a pin, the reason stays on that pin. Either person can select **Revise pin** and **Save revision**. The lead can then review the new wording and send it. If nobody will make the change, the lead chooses **Won’t do** or the client chooses **Withdraw pin**. The closed pin stays visible with the name of the person who closed it, and no longer holds up sign-off.
 
-**Use your own café photo or video.** Choose **Attach file** in a request, a new pin or **Revise pin**. Select a JPEG, PNG, WebP, MP4 or WebM, then check the preview. For a banner request, the lead reviews the file and chooses **Approve & build**. On a banner pin the lead chooses **Send to agents** once. If Dispatch asks for a missing photo, attach it and choose **Save revision** without retyping the pin. Videos use the browser’s codecs and playback controls. Files attached to other sections and PDF or TXT documents are references for the lead.
+**Use your own café photo or video.** Choose **Attach file** in a request, a new pin or **Revise pin**. Select a JPEG, PNG, WebP, MP4 or WebM, then check the preview. For a banner request, the lead reviews the file and chooses **Approve & build**. On a banner pin the lead chooses **Send to agents** once. If Beespatch asks for a missing photo, attach it and choose **Save revision** without retyping the pin. Videos use the browser’s codecs and playback controls. Files attached to other sections and PDF or TXT documents are references for the lead.
 
 **Generate a concept.** With live Grok connected, describe a scene like `Our café from outside with a striped awning and outdoor tables` and choose **Generate illustration**. This uses credits. Grok supplies vector shapes for an illustration. You can inspect or remove the draft before sending it. Upload your own file for an actual photo or video.
 
 **Storage and sharing.** The server stores one file per message, up to 25 MiB each and 100 files or 100 MiB per room, including generated drafts. Anyone with access to the room can view shared files. The agents receive the text and file type. File contents, names and upload URLs stay on the room server. **Reset demo** deletes the uploads along with the versions.
 
-**Undo a specific edit.** After a color change, rename the reservation button or change the hours. Pin the banner and ask `Bring back the previous background`. Dispatch finds the last different theme, keeps the newer text and hours, and creates a new checked version. The **View v…** button under Checks opens the source. Try `Redo the background` or `Use the background from v1` from the client request box.
+**Undo a specific edit.** After a color change, rename the reservation button or change the hours. Pin the banner and ask `Bring back the previous background`. Beespatch finds the last different theme, keeps the newer text and hours, and creates a new checked version. The **View v…** button under Checks opens the source. Try `Redo the background` or `Use the background from v1` from the client request box.
 
 Memory belongs to this room. It comes from saved pages and survives a restart. Undo and redo track the banner media, hero theme, Sunday hours and existing booking, menu and hours link labels separately. Name one field at a time. Removing a link needs a human. The Planner receives up to 16 recent field changes, up to three clarification exchanges from the same pin or request and the verified restore target when available. Resetting the demo clears that history.
 
@@ -98,7 +100,7 @@ The recorded demo uses the [Grok Build SDK](https://docs.grok.com/build/agents-w
 | `MOCK` | Set to `true` to enforce offline mode. Otherwise an absent key also selects the offline template. |
 | `ALLOW_OFFLINE_FALLBACK` | Defaults to `false` with a configured key. Set to `true` only if you want templates to take over on a provider failure. |
 
-Restart the room server. The header shows the selected mode. **Activity** records the source of each step. Try “hi” with a live key. The Planner asks what you want to change, both tabs show its reply and the original page stays intact. If a live request fails, Dispatch reports the error and keeps the last verified page. Grok Build agents run in disposable directories with built-in tools disabled. The server applies the proposed data to the café page and Argus checks the result.
+Restart the room server. The header shows the selected mode. **Activity** records the source of each step. Try “hi” with a live key. The Planner asks what you want to change, both tabs show its reply and the original page stays intact. If a live request fails, Beespatch reports the error and keeps the last verified page. Grok Build agents run in disposable directories with built-in tools disabled. The server applies the proposed data to the café page and Argus checks the result.
 
 ## Scope and trust
 

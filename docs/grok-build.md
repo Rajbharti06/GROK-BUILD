@@ -23,7 +23,7 @@ The pull request recorded **10 passing tests** across the six existing checks an
 
 ## See the guard in action
 
-![Dispatch warns the client that a newer version is ready for review after a delayed approval](images/stale.png)
+![Beespatch warns the client that a newer version is ready for review after a delayed approval](images/stale.png)
 
 The [browser test](../frontend/tests/sharing.mjs) delays a third browser’s v1 approval request while the other two browsers finish v2. It then releases the request to the room server. The test verifies the server’s 409 response, the empty approval list and the refreshed Sunday hours. The screenshot shows the product handling this conflict.
 
@@ -43,14 +43,14 @@ pnpm -C frontend test:sharing
 
 We also integrated the [Grok Build SDK](https://docs.grok.com/build/agents-window/sdk/typescript) into the product. Each stage runs as a separate [local coding agent](../room/src/build-sdk.mjs) using an empty working directory and no built-in tools. The [server](../room/src/llm.mjs) sends a bounded task and parses its JSON result. Only the server can apply edits. Argus independently checks them in JavaScript.
 
-![Dispatch activity showing Grok Build planning and building v1, followed by the Argus checks](images/activity.png)
+![Beespatch activity showing Grok Build planning and building v1, followed by the Argus checks](images/activity.png)
 
 On 18 December we ran the full café flow with **Auto** through the SDK. Both the HTTP smoke test and the three-browser demo recorded two Planner and two Builder results from Grok Build. Neither run used the offline fallback. We also tested a live greeting before the two revisions. The Planner requested details without proposing an edit. Live requests now stop on failure unless the operator explicitly enables template fallback.
 
 | Step | Observed result |
 | --- | --- |
 | First build | Sunday changed from closed to 09:00–14:00, with a working reservation link. Four checks passed. |
-| Version memory | After a green theme and a button rename, Grok Build identified the earlier classic background. Dispatch restored that field from v1 while preserving the new button. In an isolated room, a redo after a server restart reproduced v3 exactly. |
+| Version memory | After a green theme and a button rename, Grok Build identified the earlier classic background. Beespatch restored that field from v1 while preserving the new button. In an isolated room, a redo after a server restart reproduced v3 exactly. |
 | Client media | In an isolated room, the live Grok Build Planner accepted a photo added to an unchanged banner pin. All six checks passed. In a separate request it applied an illustration generated from a café exterior description. The room validated the geometry and kept the files local. |
 | Banner pin | In a separate live run, Grok Build interpreted a green color request on the hero. The local theme renderer applied the palette. Argus passed all five checks and the earlier sign-off stayed on v1. |
 | Pinned correction | Sunday changed to 09:00–16:00. C3 replaced C1. The booking link, protected content and markup checks stayed green. |

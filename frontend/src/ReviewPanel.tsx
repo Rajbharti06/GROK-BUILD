@@ -34,7 +34,7 @@ const example = 'Open Sundays from 09:00 to 14:00 and add a Reserve a table butt
 function PlannerMessage({ reply }: { reply: NonNullable<Room['plannerReply']> }) {
   const error = reply.kind === 'error'
   const source = reply.source === 'grok build' ? 'Grok Build' : reply.source === 'grok' ? 'Grok'
-    : reply.source === 'offline template' ? 'Offline template' : 'Dispatch'
+    : reply.source === 'offline template' ? 'Offline template' : 'Beespatch'
   return (
     <div className={`planner-reply ${reply.kind}`} role={error ? 'alert' : 'status'}>
       <strong>

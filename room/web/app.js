@@ -1,4 +1,4 @@
-// Dispatch room UI. One file, no build step. The server pushes the full room over SSE and both
+// Beespatch room UI. One file, no build step. The server pushes the full room over SSE and both
 // browsers re-render from it, so the client and lead views can't drift apart.
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

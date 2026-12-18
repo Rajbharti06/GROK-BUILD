@@ -1,4 +1,4 @@
-# Dispatch frontend
+# Beespatch frontend
 
 React, TypeScript and Vite provide two views of the same Café Flora project. The [room server](../room/src/server.mjs) owns versions, approvals, pins and check results. Each tab receives the latest room over Server-Sent Events.
 
