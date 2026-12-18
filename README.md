@@ -1,5 +1,11 @@
 # Dispatch
 
+**[Try the interactive demo →](https://daronljubic.github.io/GROK-BUILD/)**
+
+Choose **Send example** and follow the five steps. Switch between client and lead, change Sunday closing time from 14:00 to 16:00 and sign off the checked revision. No login, installation or API key is needed.
+
+The GitHub Pages demo runs the project workflow and checks in your browser. It uses local rules and a saved Grok illustration. For live agent calls, see [Run it locally](#run-it-locally) and [Grok Build evidence](docs/grok-build.md).
+
 [![Dispatch checks](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml/badge.svg)](https://github.com/Rajbharti06/GROK-BUILD/actions/workflows/dispatch.yml) · [How we used Grok Build](docs/grok-build.md)
 
 **Dispatch turns approved client feedback into checks that run on every revision.**
@@ -8,7 +14,7 @@ Café Flora’s owner pins a later closing time on the Sunday row. The lead send
 
 Built for Imploa’s **Beyond the Terminal** challenge at Grok Build Hackathon Vienna, 18 December 2026.
 
-**[Download the 1:56 demo](https://raw.githubusercontent.com/Rajbharti06/GROK-BUILD/main/docs/Dispatch-demo.mp4)** · [Captions](docs/Dispatch-demo.vtt) · [Six café builds](docs/cafe-flora/README.md) · [Live agent evidence](docs/grok-build.md#live-grok-build-agents)
+**[Download the 1:56 live Grok Build video](https://raw.githubusercontent.com/Rajbharti06/GROK-BUILD/main/docs/Dispatch-demo.mp4)** · [Captions](docs/Dispatch-demo.vtt) · [Six café builds](docs/cafe-flora/README.md) · [Live agent evidence](docs/grok-build.md#live-grok-build-agents)
 
 The video uses browser captures from a live Grok Build run, edited for time with synthetic narration. At 1:31, a third browser tries to approve the outdated page. The opening statistic comes from the [2025 Stack Overflow Developer Survey](https://survey.stackoverflow.co/2025/ai).
 

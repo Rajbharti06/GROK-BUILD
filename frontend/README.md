@@ -2,7 +2,21 @@
 
 React, TypeScript and Vite provide two views of the same Café Flora project. The [room server](../room/src/server.mjs) owns versions, approvals, pins and check results. Each tab receives the latest room over Server-Sent Events.
 
-For the judge demo, use the [root quickstart](../README.md#run-it-locally). It builds the frontend once and serves the whole application on port 8787.
+## Interactive browser demo
+
+[Try the judge walkthrough](https://daronljubic.github.io/GROK-BUILD/) with no login or setup. **Send example** starts a guided build. Switch roles in one tab or open the second role in another tab of the same browser.
+
+The Pages build uses the same [room workflow](../room/src/core.mjs) and check ledger as the server. It uses the local rule-based planner, browser storage and a saved Grok illustration. The [browser adapter](src/pages/room.mjs) keeps files and versions on the device. **Start over** clears this demo across tabs in the same browser profile. Live Grok needs the [room server](../README.md#run-it-locally).
+
+To reproduce the public build, install dependencies and run these commands from the repository root.
+
+```sh
+pnpm -C frontend install --frozen-lockfile
+pnpm -C frontend build:pages
+pnpm -C frontend test:pages
+```
+
+Serve the contents of `frontend/dist-demo/` from any static HTTPS origin. GitHub Pages serves this directory from the root of the hosting fork’s `gh-pages` branch with a `.nojekyll` file. No model credentials are needed. The Chrome test mounts the build at `/GROK-BUILD/` and rejects requests outside the site.
 
 ## Develop with Vite
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { ChevronDown, Columns2, MapPin, Monitor, Smartphone, X } from 'lucide-react'
-import { versionHtml, type Action, type Comment, type Room, type Version } from './api'
+import { DEMO, versionHtml, type Action, type Comment, type Room, type Version } from './api'
 import { pinTarget } from './pin'
 import { AttachmentPicker, AttachmentPreview, useAttachment } from './Attachments'
 import './preview.css'
@@ -138,6 +138,27 @@ function Page({ version, label, pins }: { version: Version; label?: string; pins
       resize.disconnect()
     }
   }, [frame])
+
+  // Put the changed hours in view during the tour. Keep the two panes aligned
+  // in comparison mode and never scroll the surrounding app on a phone.
+  useLayoutEffect(() => {
+    if (!DEMO || !frame || !size.height || !version.tasks?.some(text => /Sunday/i.test(text))) return
+    const row = [...(frame.contentDocument?.querySelectorAll('tr') ?? [])]
+      .find(tr => tr.querySelector('th')?.textContent?.trim() === 'Sunday')
+    const viewport = frame.closest<HTMLElement>(label ? '.pv-canvas' : '.pv-window')
+    if (!row || !viewport) return
+    const id = requestAnimationFrame(() => {
+      const offset = frame.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+      viewport.scrollTop += offset + row.getBoundingClientRect().top - viewport.clientHeight * 0.7
+      row.style.backgroundColor = '#f9d79c'
+      row.style.outline = '4px solid #f9d79c'
+    })
+    return () => {
+      cancelAnimationFrame(id)
+      row.style.removeProperty('background-color')
+      row.style.removeProperty('outline')
+    }
+  }, [frame, label, size.height, version.n])
 
   return (
     <div className="pv-pane">

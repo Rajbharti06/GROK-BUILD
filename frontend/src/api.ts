@@ -1,5 +1,6 @@
-// frontend/src/api.ts: the only file that talks to the room server.
-// The room server (room/src/server.mjs) is the single source of truth. Never keep room state in localStorage.
+// Server builds always use the shared room. The Pages build runs a separate
+// browser room and never connects to someone else's laptop.
+export const DEMO = import.meta.env.MODE === 'pages'
 
 export type Who = 'client' | 'lead'
 export type CheckStatus = 'pass' | 'fail' | 'pending'
@@ -60,11 +61,12 @@ export type Action =
   | { type: 'reset' }
 
 // '' when the room server serves the built app, or when Vite proxies /room (see vite.config.ts).
-export const BASE: string = import.meta.env.VITE_ROOM_URL ?? ''
+export const BASE: string = DEMO ? '' : import.meta.env.VITE_ROOM_URL ?? ''
 export const ROOM = 'cafe'
 
 /** Generation is a separate, explicit action. Uploads send just the file bytes to this room. */
 export async function createAttachment(input: File | string, signal: AbortSignal): Promise<Attachment> {
+  if (DEMO) return (await import('./pages/room.mjs')).attach(input, signal)
   const generate = typeof input === 'string'
   const path = generate ? 'generate' : `uploads?name=${encodeURIComponent(input.name)}`
   const response = await fetch(`${BASE}/room/${ROOM}/${path}`, {
@@ -79,8 +81,10 @@ export async function createAttachment(input: File | string, signal: AbortSignal
   return data
 }
 
-export const whoFromUrl = (): Who =>
-  new URLSearchParams(location.search).get('as') === 'client' ? 'client' : 'lead'
+export function whoFromUrl(): Who {
+  const role = new URLSearchParams(location.search).get('as')
+  return role === 'client' || (DEMO && role !== 'lead') ? 'client' : 'lead'
+}
 
 export class RoomError extends Error {
   constructor(message: string, public status: number, public room: Room | null) { super(message) }
@@ -90,10 +94,21 @@ export class RoomError extends Error {
 export async function act(room: Room | null, who: Who, action: Action): Promise<Room> {
   const by = who === 'client' ? room?.clientName : room?.leadName
   const seenPlan = ['edit_plan', 'approve_plan', 'retry'].includes(action.type) ? room?.plan?.at : undefined
+  const body = { ...action, by, seenVersion: room?.current ?? 0, seenPlan }
+  if (DEMO) {
+    try {
+      return await (await import('./pages/room.mjs')).submit(body)
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && 'room' in error) {
+        throw new RoomError(error.message, Number(error.status), error.room as Room)
+      }
+      throw error
+    }
+  }
   const res = await fetch(`${BASE}/room/${ROOM}/actions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...action, by, seenVersion: room?.current ?? 0, seenPlan }),
+    body: JSON.stringify(body),
   })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw new RoomError(json.error || res.statusText, res.status, json.room ?? null)
@@ -103,6 +118,7 @@ export async function act(room: Room | null, who: Who, action: Action): Promise<
 /** Version HTML is immutable once written, so cache it by number + timestamp. */
 const pages = new Map<string, string>()
 export async function versionHtml(v: Version): Promise<string> {
+  if (DEMO) return (await import('./pages/room.mjs')).html(v.n)
   const key = `${v.n}@${v.at}`
   if (!pages.has(key)) {
     const res = await fetch(`${BASE}/room/${ROOM}/v/${v.n}`)

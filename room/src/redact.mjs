@@ -17,7 +17,8 @@ const PATTERNS = [
 const lit = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function envSecrets() {
-  return Object.entries(process.env)
+  // Browser-only rooms still use the pattern filters without a Node environment.
+  return Object.entries(globalThis.process?.env ?? {})
     .filter(([k, v]) => /KEY|SECRET|TOKEN|PASSWORD/i.test(k) && v && v.length >= 8)
     .map(([, v]) => v);
 }

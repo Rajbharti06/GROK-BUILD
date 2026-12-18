@@ -3,16 +3,16 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight, Check, CircleAlert, CircleCheck, Columns3, History, MapPin, Monitor, PanelLeft, RotateCcw, X,
 } from 'lucide-react'
-import { act, RoomError, whoFromUrl, type Action, type Comment, type Room } from './api'
+import { act, DEMO, RoomError, whoFromUrl, type Action, type Comment, type Room } from './api'
 import { useRoom } from './useRoom'
 import { Activity, Agents, Board } from './Board'
 import { Preview } from './Preview'
 import { ReviewPanel, ReviewProgress } from './ReviewPanel'
 import { Modal } from './ui'
+import { DemoGuide } from './DemoGuide'
 import './styles.css'
 
-const who = whoFromUrl()
-const other = who === 'client' ? 'lead' : 'client'
+const icon = import.meta.env.BASE_URL + 'favicon.svg'
 const tabs = { Preview: Monitor, 'Project board': Columns3, Activity: History }
 type Tab = keyof typeof tabs
 const waiting = {
@@ -23,9 +23,10 @@ function App() {
   const { room, setRoom, online } = useRoom()
   if (!room) return (
     <main className="connecting" role="status">
-      <img src="/favicon.svg" width="38" alt="Dispatch" />
-      <h1>Connecting to the room…</h1>
-      <p>Check that the room server is running. We’ll reconnect automatically.</p>
+      <img src={icon} width="38" alt="Dispatch" />
+      <h1>{DEMO ? 'Opening your demo…' : 'Connecting to the room…'}</h1>
+      {DEMO ? <button className="btn" onClick={() => location.reload()}>Reload demo</button>
+        : <p>Check that the room server is running. We’ll reconnect automatically.</p>}
     </main>
   )
   // Reset also replaces the seed. Clear local drafts and selections in every tab.
@@ -37,6 +38,8 @@ function Workspace({ room, online, setRoom }: {
   online: boolean
   setRoom: ReturnType<typeof useRoom>['setRoom']
 }) {
+  const [who, setWho] = useState(whoFromUrl)
+  const other = who === 'client' ? 'lead' : 'client'
   const [tab, setTab] = useState<Tab>(() => location.hash === '#board' ? 'Project board' : 'Preview')
   const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
@@ -93,7 +96,7 @@ function Workspace({ room, online, setRoom }: {
       window.removeEventListener('keydown', close)
       window.removeEventListener('hashchange', openLink)
     }
-  }, [room.venue])
+  }, [room.venue, who])
 
   function navigate(next: Tab) {
     // Preserve the board on refresh and allow a direct link after sign-off.
@@ -108,6 +111,17 @@ function Workspace({ room, online, setRoom }: {
 
   function select(n: number, pin?: Comment) {
     setSelection({ current: room.current, n, pin })
+    navigate('Preview')
+    content.current?.scrollTo(0, 0)
+  }
+
+  function switchRole() {
+    const url = new URL(location.href)
+    url.searchParams.set('as', other)
+    window.history.replaceState(null, '', url)
+    setWho(other)
+    setSelection(undefined)
+    setError('')
     navigate('Preview')
     content.current?.scrollTo(0, 0)
   }
@@ -150,7 +164,7 @@ function Workspace({ room, online, setRoom }: {
 
   const nav = (
     <aside className="rail" aria-label="Workspace">
-      <div className="brand"><img width="33" src="/favicon.svg" alt="" /> Dispatch
+      <div className="brand"><img width="33" src={icon} alt="" /> Dispatch
         <button className="icon-button" aria-label="Close sidebar" onClick={() => setDrawer(false)}><X /></button>
       </div>
       <div className="rail-scroll">
@@ -189,7 +203,7 @@ function Workspace({ room, online, setRoom }: {
             <span className="role" title={name}>{who === 'client' ? 'Client' : 'Lead'} · {name}</span>
           </div>
           <div className="status-group">
-            <span className="model">{room.model === 'offline template' || room.model.startsWith('Grok Build') ? room.model : `Grok · ${room.model}`}</span>
+            <span className="model">{DEMO ? 'Browser demo' : room.model === 'offline template' || room.model.startsWith('Grok Build') ? room.model : `Grok · ${room.model}`}</span>
             <span role="status" className={'waiting ' + (online ? room.waitingOn : 'offline')}>
               {online ? waiting[room.waitingOn] : 'Reconnecting…'}
             </span>
@@ -197,7 +211,7 @@ function Workspace({ room, online, setRoom }: {
           {who === 'client' && tab === 'Preview' && version.parent !== null && (
             <button className={`btn approve ${approval ? 'success' : 'primary'}`}
               disabled={busy || !!approval || !!approvalBlocked}
-              aria-describedby={pinMessage ? 'pin-approval-note' : undefined}
+              aria-describedby={!DEMO && pinMessage ? 'pin-approval-note' : undefined}
               onClick={() => send({ type: 'approve_version', version: version.n })}
               title={approval ? `Approved by ${approval.by}` : approvalBlocked || 'Approval records your decision without publishing.'}>
               <Check size={16} />{approval ? 'Approved' : 'Approve'} v{version.n}
@@ -209,7 +223,10 @@ function Workspace({ room, online, setRoom }: {
           <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X /></button>
         </div>}
         {tab === 'Preview' && room.building && online && <ReviewProgress room={room} />}
-        {tab === 'Preview' && pinMessage && (
+        {DEMO && <DemoGuide room={room} who={who} busy={busy || room.building} onAction={send}
+          onSwitch={switchRole} onBoard={() => navigate('Project board')} onPreview={() => select(room.current)}
+          tab={tab} onReset={() => setReset(true)} />}
+        {!DEMO && tab === 'Preview' && pinMessage && (
           <div className="pin-approval-note" id="pin-approval-note" role="status" data-pending={!!pendingPin}>
             {pendingPin ? <MapPin size={16} /> : <CircleCheck size={16} />}
             <span>{pinMessage}</span>
@@ -229,18 +246,23 @@ function Workspace({ room, online, setRoom }: {
               <Preview room={room} version={version} onSelect={select} focusPin={selected?.pin}
                 onAction={send} busy={busy} />
             </main>
-            <ReviewPanel room={room} who={who} version={version} busy={busy}
+            <ReviewPanel key={who} room={room} who={who} version={version} busy={busy}
               onAction={send} onSelect={select} />
           </div>
         )}
       </div>
       {reset && <Modal title="Reset demo?" close={() => setReset(false)}>
-        <p>This clears the request, versions, pins and approvals for everyone in this room.</p>
+        <p>{DEMO ? 'This clears the demo versions, pins, files and approvals in this browser.'
+          : 'This clears the request, versions, pins and approvals for everyone in this room.'}</p>
         <div className="modal-actions">
           <button className="btn" onClick={() => setReset(false)}>Cancel</button>
           <button className="btn primary" disabled={busy || room.building} onClick={() => {
             setReset(false)
             setDrawer(false)
+            if (DEMO) {
+              window.history.replaceState(null, '', location.pathname + '?as=client')
+              setWho('client')
+            }
             send({ type: 'reset' })
           }}>Reset demo</button>
         </div>

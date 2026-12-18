@@ -1,12 +1,20 @@
 // frontend/src/useRoom.ts: live room state over Server-Sent Events. Replace state on every event; never merge.
 import { useEffect, useState } from 'react'
-import { BASE, ROOM, type Room } from './api'
+import { BASE, DEMO, ROOM, type Room } from './api'
 
 export function useRoom() {
   const [room, setRoom] = useState<Room | null>(null)
   const [online, setOnline] = useState(false)
 
   useEffect(() => {
+    if (DEMO) {
+      let close: (() => void) | undefined
+      let disposed = false
+      import('./pages/room.mjs').then(({ watch }) => {
+        if (!disposed) close = watch(state => { setRoom(state); setOnline(true) })
+      }).catch(() => setOnline(false))
+      return () => { disposed = true; close?.() }
+    }
     let es: EventSource | null = null
     let retry: number | undefined
     let stopped = false

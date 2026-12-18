@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, Paperclip, Sparkles, X, ZoomIn } from 'lucide-react'
-import { BASE, createAttachment, type Attachment } from './api'
+import { BASE, DEMO, createAttachment, type Attachment } from './api'
 import { Modal } from './ui'
 import './attachments.css'
 
@@ -34,7 +34,7 @@ export function useAttachment(original?: Attachment) {
     const controller = new AbortController()
     pending.current = controller
     setError('')
-    setProgress(typeof input === 'string' ? 'Grok is drawing…' : 'Uploading to the room…')
+    setProgress(DEMO ? 'Saving in this browser…' : typeof input === 'string' ? 'Grok is drawing…' : 'Uploading to the room…')
     try {
       const attachment = await createAttachment(input, controller.signal)
       if (controller.signal.aborted) return
@@ -118,13 +118,14 @@ export function AttachmentPicker({ draft, text, disabled, hero, model }: {
             <button type="button" title={fileHint} disabled={blocked} onClick={() => file.current?.click()}>
               <Paperclip size={14} />Attach file
             </button>
-            {hero && <button type="button" disabled={blocked || offline || !text.trim()}
-              title={offline ? 'Requires live Grok' : 'Describe the illustration above. Generating may use credits.'}
+            {hero && <button type="button" disabled={blocked || (!DEMO && (offline || !text.trim()))}
+              title={DEMO ? 'Use the café exterior previously drawn by Grok Build' : offline ? 'Requires live Grok' : 'Describe the illustration above. Generating may use credits.'}
               onClick={() => draft.prepare(text.trim())}>
-              <Sparkles size={14} />Generate illustration
+              <Sparkles size={14} />{DEMO ? 'Use sample illustration' : 'Generate illustration'}
             </button>}
           </div>}
       {draft.progress ? <span role="status">{draft.progress}</span>
+        : DEMO ? <span>Files stay in this browser.{hero && !draft.item && ' Sample drawn by Grok Build.'}</span>
         : draft.item ? <span>{draft.item.file && 'Uploads on submit. '}Files stay in this room. Grok receives text only.</span>
         : hero && <span>{offline ? 'Illustrations require live Grok.' : 'Grok draws from your text. Generating may use credits.'}</span>}
       {draft.error && <span role="alert">{draft.error}</span>}

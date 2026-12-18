@@ -29,3 +29,6 @@ jobs:
       - run: pnpm -C frontend build
       - name: Test client and lead sharing in Google Chrome
         run: pnpm -C frontend test:sharing
+      - run: pnpm -C frontend build:pages
+      - name: Test the static judge walkthrough in Chrome
+        run: pnpm -C frontend test:pages
